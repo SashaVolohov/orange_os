@@ -22,6 +22,20 @@ static int  term_line_count = 0;
 static char term_input[TERM_INPUT_MAX];
 static int  term_input_len = 0;
 
+static volatile char kbd_buf[KBD_BUF_SIZE];
+static volatile int kbd_head = 0;
+static volatile int kbd_tail = 0;
+
+volatile int term_app_running = 0;
+
+static void kbd_buf_push(char c) {
+    int next = (kbd_head + 1) % KBD_BUF_SIZE;
+    if (next != kbd_tail) {
+        kbd_buf[kbd_head] = c;
+        kbd_head = next;
+    }
+}
+
 static int k_strcmp(const char* s1, const char* s2) {
     while (*s1 && (*s1 == *s2)) {
         s1++;
@@ -69,6 +83,66 @@ static void term_history_add(const char* cmd) {
     history_count++;
     
     history_index = history_count;
+}
+
+static int term_col = 0;
+
+static void term_newline() {
+    term_col = 0;
+    if (term_line_count < TERM_MAX_LINES) {
+        term_line_count++;
+    } else {
+        for (int i = 1; i < TERM_MAX_LINES; i++) {
+            k_strncpy(term_lines[i - 1], term_lines[i], TERM_MAX_COLS);
+        }
+    }
+    int cur = (term_line_count > 0) ? (term_line_count - 1) : 0;
+    term_lines[cur][0] = '\0';
+}
+
+void kputc(char c) {
+    if (term_line_count == 0) {
+        term_line_count = 1;
+        term_col = 0;
+        term_lines[0][0] = '\0';
+    }
+
+    int cur_line = term_line_count - 1;
+
+    if (c == '\b') {
+        if (term_col > 0) {
+            term_col--;
+            term_lines[cur_line][term_col] = '\0';
+        }
+        return;
+    }
+
+    if (c == '\t') {
+        int spaces = TAB_WIDTH - (term_col % TAB_WIDTH);
+        for (int i = 0; i < spaces; i++) {
+            kputc(' ');
+        }
+        return;
+    }
+
+    if (c == '\n') {
+        term_newline();
+        return;
+    }
+
+    if (c == '\r') {
+        term_col = 0;
+        return;
+    }
+
+    if (term_col >= TERM_MAX_COLS - 1) {
+        term_newline();
+        cur_line = term_line_count - 1;
+    }
+
+    term_lines[cur_line][term_col] = c;
+    term_col++;
+    term_lines[cur_line][term_col] = '\0';
 }
 
 void term_print(const char* text) {
@@ -574,6 +648,10 @@ void on_terminal_key(const struct window* win, char key) {
     if (is_extended_key) {
         is_extended_key = 0;
 
+        if (term_app_running) {
+            return;
+        }
+
         if (ukey == 0x48) {
             if (history_index > 0) {
                 history_index--;
@@ -589,6 +667,13 @@ void on_terminal_key(const struct window* win, char key) {
                 }
             }
         }
+        return;
+    }
+
+    if (term_app_running) {
+        if (key == '\r') key = '\n';
+        if (key == 127) key = '\b';
+        kbd_buf_push(key);
         return;
     }
 
@@ -630,7 +715,7 @@ void open_terminal_app() {
     term_input_len = 0;
     term_input[0] = '\0';
 
-    term_printf("OrangeOS Version Alpha 1.4 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
+    term_printf("OrangeOS Version Alpha 1.5 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
 
     char equipment_info[100];
     ksnprintf(equipment_info, 100, "%d System Processors [%d MB Memory] MultiProcessor Kernel", boot_info->cpu_count, mb_memory);
@@ -638,4 +723,20 @@ void open_terminal_app() {
 
     int win_id = createWindow(80, 60, 520, 320, "Terminal", on_terminal_draw, NULL);
     set_window_key_callback(win_id, on_terminal_key);
+}
+
+char kgetc_blocking() {
+    while (kbd_head == kbd_tail) {
+        asm volatile("hlt");
+    }
+
+    char c = kbd_buf[kbd_tail];
+    kbd_tail = (kbd_tail + 1) % KBD_BUF_SIZE;
+    return c;
+}
+
+void run_interactive_app() {
+    kbd_head = 0;
+    kbd_tail = 0;
+    term_app_running = 1;
 }

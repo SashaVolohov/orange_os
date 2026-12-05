@@ -10,6 +10,13 @@
 #define TASKBAR_HEIGHT     40
 #define TASKBAR_Y          (SCREEN_HEIGHT - TASKBAR_HEIGHT)
 
+#define TASKBAR_START_X         85
+#define TASKBAR_CLOCK_W         95
+#define TASKBAR_CLOCK_MARGIN    10
+#define TASKBAR_BTN_MAX_W       120
+#define TASKBAR_BTN_MIN_W       28
+#define TASKBAR_BTN_GAP         4
+
 typedef struct {
     uint8_t a;
     uint8_t b;

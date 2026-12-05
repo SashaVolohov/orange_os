@@ -730,3 +730,4 @@ bsp_factory_ist1 dq 0
 is_setup db 0
 vbe_modes_count dd 0
 vbe_modes_list dq 0x4000
+is_uefi db 0

@@ -252,25 +252,7 @@ ACPI_STATUS AcpiOsTableOverride(ACPI_TABLE_HEADER *ExistingTable, ACPI_TABLE_HEA
 int int_y = 0;
 
 void AcpiOsPrintf(const char *Format, ...) {
-
-    /*const char* real_error_message = NULL;
-
-    asm volatile(
-        "mov %%rsi, %[msg]"
-        : [msg] "=r" (real_error_message)
-        :
-        :
-    );
-
-    if (real_error_message != NULL && ((uint64_t)real_error_message >= 0x700000000000U)) {
-        print_text(real_error_message, 0, int_y, 255, 255, 255, 255);
-        int_y += 15;
-    } else {
-        print_text(Format, 0, int_y, 255, 255, 255, 255);
-        int_y += 15;
-    }*/
-    
-
+    // Тут типо дебаг да
 }
 
 void AcpiOsVprintf(const char *Format, va_list Args) {}

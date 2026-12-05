@@ -22,7 +22,7 @@ uint32_t cluster_to_lba(fat32_vbr_t* bpb, uint32_t start_lba, uint32_t cluster) 
 int fat32_write_file(uint32_t disk_id, uint32_t start_lba, const char* filename, const uint64_t* data, uint32_t size) {
     uint64_t sector_buf[512];
 
-    if (disk_read(disk_id, start_lba, 1, (uint64_t)sector_buf) != 0) return -1;
+    if (sys_disk_read(disk_id, start_lba, 1, (uint64_t)sector_buf) != 0) return -1;
     fat32_vbr_t* bpb = (fat32_vbr_t*)sector_buf;
     
     uint32_t bytes_per_cluster = bpb->bytes_per_sector * bpb->sectors_per_cluster;
@@ -37,7 +37,7 @@ int fat32_write_file(uint32_t disk_id, uint32_t start_lba, const char* filename,
     uint32_t found_clusters = 0;
     
     for (uint32_t i = 0; i < bpb->sectors_per_fat_32 && found_clusters < clusters_needed; i++) {
-        disk_read(disk_id, fat_lba + i, 1, (uintptr_t)fat_table);
+        sys_disk_read(disk_id, fat_lba + i, 1, (uintptr_t)fat_table);
         for (uint32_t j = 0; j < 128 && found_clusters < clusters_needed; j++) {
             uint32_t cluster_idx = (i * 128) + j;
             if (cluster_idx < 2) continue;
@@ -61,11 +61,11 @@ int fat32_write_file(uint32_t disk_id, uint32_t start_lba, const char* filename,
         uint32_t target_fat_sector = fat_lba + (current_cluster * 4) / bpb->bytes_per_sector;
         uint32_t entry_offset = (current_cluster * 4) % bpb->bytes_per_sector / 4;
         
-        disk_read(disk_id, target_fat_sector, 1, (uintptr_t)fat_table);
+        sys_disk_read(disk_id, target_fat_sector, 1, (uintptr_t)fat_table);
         fat_table[entry_offset] = next_cluster_val;
-        disk_write(disk_id, target_fat_sector, 1, (uintptr_t)fat_table);
+        sys_disk_write(disk_id, target_fat_sector, 1, (uintptr_t)fat_table);
         if (bpb->fat_count == 2) {
-            disk_write(disk_id, target_fat_sector + bpb->sectors_per_fat_32, 1, (uintptr_t)fat_table);
+            sys_disk_write(disk_id, target_fat_sector + bpb->sectors_per_fat_32, 1, (uintptr_t)fat_table);
         }
     }
 
@@ -78,7 +78,7 @@ int fat32_write_file(uint32_t disk_id, uint32_t start_lba, const char* filename,
         uint64_t* cluster_buf = kcalloc(1, bytes_per_cluster);
         memcpy(cluster_buf, data_ptr, write_size);
         
-        disk_write(disk_id, cl_lba, bpb->sectors_per_cluster, (uintptr_t)cluster_buf);
+        sys_disk_write(disk_id, cl_lba, bpb->sectors_per_cluster, (uintptr_t)cluster_buf);
         
         kfree(cluster_buf);
         data_ptr += write_size;
@@ -88,7 +88,7 @@ int fat32_write_file(uint32_t disk_id, uint32_t start_lba, const char* filename,
     uint32_t root_lba = cluster_to_lba(bpb, start_lba, bpb->root_cluster);
     FAT32_DirectoryEntry* dir = (FAT32_DirectoryEntry*)sector_buf;
     
-    disk_read(disk_id, root_lba, 1, (uintptr_t)sector_buf);
+    sys_disk_read(disk_id, root_lba, 1, (uintptr_t)sector_buf);
     
     char fat_name[11];
     memset(fat_name, ' ', 11);
@@ -127,7 +127,7 @@ int fat32_write_file(uint32_t disk_id, uint32_t start_lba, const char* filename,
     }
     
     if (entry_found) {
-        disk_write(disk_id, root_lba, 1, (uintptr_t)sector_buf);
+        sys_disk_write(disk_id, root_lba, 1, (uintptr_t)sector_buf);
     }
 
     kfree(fat_table);

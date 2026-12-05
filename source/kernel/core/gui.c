@@ -33,6 +33,10 @@ uint8_t transparency_gui = 1;
 stbtt_fontinfo system_font;
 float font_scale;
 
+static char cached_time_str[6]  = "00:00";
+static char cached_date_str[11] = "01.01.2026";
+static uint64_t last_sync_tick  = 0;
+
 void draw_rect(int x, int y, int width, int height, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     for (int curr_y = y; curr_y < y + height; curr_y++) {
         for (int curr_x = x; curr_x < x + width; curr_x++) {
@@ -145,6 +149,30 @@ void draw_minimize_icon(int x, int y, uint8_t alpha) {
     }
 }
 
+int get_sorted_taskbar_windows(int *out_indices, int max_count) {
+    int count = 0;
+
+    for (int i = 0; i < 100 && count < max_count; i++) {
+        if (Windows[i].is_free == 1) {
+            out_indices[count++] = i;
+        }
+    }
+
+    for (int i = 1; i < count; i++) {
+        int key_idx = out_indices[i];
+        int key_id = Windows[key_idx].id;
+        int j = i - 1;
+
+        while (j >= 0 && Windows[out_indices[j]].id > key_id) {
+            out_indices[j + 1] = out_indices[j];
+            j--;
+        }
+        out_indices[j + 1] = key_idx;
+    }
+
+    return count;
+}
+
 __attribute__((target("sse,sse2,mmx")))
 void draw_taskbar_button(int x, int y, int w, int h, const char* text, int pressed) {
 
@@ -170,35 +198,132 @@ void draw_taskbar_button(int x, int y, int w, int h, const char* text, int press
 }
 
 uint8_t read_rtc_register(int reg) {
-    outb(0x70, reg);
-    return inb(0x71);
+    uint64_t rflags;
+    asm volatile("pushfq; pop %0; cli" : "=r"(rflags));
+
+    outb(0x70, 0x80 | (reg & 0x7F));
+    uint8_t val = inb(0x71);
+    outb(0x70, 0x0D);
+
+    if (rflags & (1 << 9)) {
+        asm volatile("sti");
+    }
+    return val;
+}
+
+static int is_rtc_updating(void) {
+    return (read_rtc_register(0x0A) & 0x80);
+}
+
+void get_rtc_datetime(uint8_t *hours, uint8_t *minutes, uint8_t *day, uint8_t *month, uint8_t *year) {
+    uint8_t last_hours, last_minutes, last_day, last_month, last_year;
+
+    while (is_rtc_updating());
+
+    *hours   = read_rtc_register(0x04);
+    *minutes = read_rtc_register(0x02);
+    *day     = read_rtc_register(0x07);
+    *month   = read_rtc_register(0x08);
+    *year    = read_rtc_register(0x09);
+
+    do {
+        last_hours   = *hours;
+        last_minutes = *minutes;
+        last_day     = *day;
+        last_month   = *month;
+        last_year    = *year;
+
+        while (is_rtc_updating());
+
+        *hours   = read_rtc_register(0x04);
+        *minutes = read_rtc_register(0x02);
+        *day     = read_rtc_register(0x07);
+        *month   = read_rtc_register(0x08);
+        *year    = read_rtc_register(0x09);
+    } while ((last_hours != *hours) || (last_minutes != *minutes) ||
+             (last_day != *day)     || (last_month != *month)     ||
+             (last_year != *year));
+
+    uint8_t status_b = read_rtc_register(0x0B);
+
+    if (!(status_b & 0x04)) {
+        *hours   = BCD_TO_BIN(*hours);
+        *minutes = BCD_TO_BIN(*minutes);
+        *day     = BCD_TO_BIN(*day);
+        *month   = BCD_TO_BIN(*month);
+        *year    = BCD_TO_BIN(*year);
+    }
+
+    if (!(status_b & 0x02) && (*hours & 0x80)) {
+        *hours = ((*hours & 0x7F) + 12) % 24;
+    }
+}
+
+void update_clock_cache_if_needed() {
+    if (last_sync_tick != 0 && (cmos_ticks - last_sync_tick) < 1024) {
+        return;
+    }
+    last_sync_tick = cmos_ticks;
+
+    uint8_t hours, minutes, day, month, year;
+    get_rtc_datetime(&hours, &minutes, &day, &month, &year);
+
+    cached_time_str[0] = '0' + (hours / 10);
+    cached_time_str[1] = '0' + (hours % 10);
+    cached_time_str[2] = ':';
+    cached_time_str[3] = '0' + (minutes / 10);
+    cached_time_str[4] = '0' + (minutes % 10);
+    cached_time_str[5] = '\0';
+
+    cached_date_str[0]  = '0' + (day / 10);
+    cached_date_str[1]  = '0' + (day % 10);
+    cached_date_str[2]  = '.';
+    cached_date_str[3]  = '0' + (month / 10);
+    cached_date_str[4]  = '0' + (month % 10);
+    cached_date_str[5]  = '.';
+    cached_date_str[6]  = '2';
+    cached_date_str[7]  = '0';
+    cached_date_str[8]  = '0' + (year / 10);
+    cached_date_str[9]  = '0' + (year % 10);
+    cached_date_str[10] = '\0';
 }
 
 __attribute__((target("sse,sse2,mmx")))
 void draw_clock_field(int x, int y, int w, int h) {
+    update_clock_cache_if_needed();
+
     draw_line(x, y, x + w - 1, y, 0x80, 0x80, 0x80, 0xFF);
     draw_line(x, y, x, y + h - 1, 0x80, 0x80, 0x80, 0xFF);
     draw_line(x, y + h - 1, x + w - 1, y + h - 1, 0xFF, 0xFF, 0xFF, 0xFF);
     draw_line(x + w - 1, y, x + w - 1, y + h - 1, 0xFF, 0xFF, 0xFF, 0xFF);
 
-    uint8_t status_b = read_rtc_register(0x0B);
-    uint8_t hours = read_rtc_register(0x04);
-    uint8_t minutes = read_rtc_register(0x02);
+    int time_w = get_string_width(cached_time_str);
+    int date_w = get_string_width(cached_date_str);
 
-    if (!(status_b & 0x04)) {
-        hours = BCD_TO_BIN(hours);
-        minutes = BCD_TO_BIN(minutes);
-    }
+    int font_h  = 8;
+    int gap     = 3;
+    int total_h = (font_h * 2) + gap;
 
-    char time_str[16];
-    time_str[0] = '0' + (hours / 10);
-    time_str[1] = '0' + (hours % 10);
-    time_str[2] = ':';
-    time_str[3] = '0' + (minutes / 10);
-    time_str[4] = '0' + (minutes % 10);
-    time_str[5] = '\0';
+    int time_x = x + (w - time_w) / 2;
+    int date_x = x + (w - date_w) / 2;
+    int time_y = y + (h - total_h) / 2;
+    int date_y = time_y + font_h + gap;
 
-    draw_string_utf8(x + 15, y + (h / 2) - 6, time_str, 0xFF, 0xFF, 0xFF, 0xFF);
+    draw_string_utf8(time_x, time_y, cached_time_str, 0xFF, 0xFF, 0xFF, 0xFF);
+    draw_string_utf8(date_x, date_y, cached_date_str, 0xDF, 0xE7, 0xEB, 0xFF);
+}
+
+int get_taskbar_button_width_for_count(int open_windows) {
+    if (open_windows <= 0) return TASKBAR_BTN_MAX_W;
+
+    int clock_x = SCREEN_WIDTH - (TASKBAR_CLOCK_W + 5);
+    int available_w = clock_x - TASKBAR_START_X - TASKBAR_CLOCK_MARGIN;
+    int total_gaps = (open_windows - 1) * TASKBAR_BTN_GAP;
+    int btn_w = (available_w - total_gaps) / open_windows;
+
+    if (btn_w > TASKBAR_BTN_MAX_W) return TASKBAR_BTN_MAX_W;
+    if (btn_w < TASKBAR_BTN_MIN_W) return TASKBAR_BTN_MIN_W;
+    return btn_w;
 }
 
 __attribute__((target("sse,sse2,mmx")))
@@ -238,45 +363,66 @@ void draw_start_menu() {
     }
 }
 
-void UpdateTaskbar(int mouse_x, int mouse_y, int mouse_click) {
-
-    if(mouse_click == 0) return;
-
-    int start_x = 85;
-    int btn_w = 120;
-    int gap = 4;
-    int current_btn_x = start_x;
-
+int get_taskbar_button_width(void) {
+    int open_windows = 0;
     for (int i = 0; i < 100; i++) {
-        if (Windows[i].is_free) {
-            if (mouse_x >= current_btn_x && mouse_x <= (current_btn_x + btn_w) &&
-                mouse_y >= (TASKBAR_Y + 5) && mouse_y <= (TASKBAR_Y + 35)) {
-                
-                if (mouse_click) {
-                    window_in_focus = Windows[i].id;
-                    Windows[i].is_visible = 1;
-
-                    if (i == (int)100 - 1) {
-                        is_start_menu_open = 0; 
-                        break;
-                    }
-
-                    window_t target_window = Windows[i];
-
-                    for (int q = i; q < (int)100 - 1; q++) {
-                        Windows[q] = Windows[q + 1];
-                    }
-
-                    Windows[100 - 1] = target_window;
-                    
-                    is_start_menu_open = 0; 
-                    break;
-                }
-            }
-            current_btn_x += (btn_w + gap);
+        if (Windows[i].is_free == 1) {
+            open_windows++;
         }
     }
 
+    if (open_windows == 0) {
+        return TASKBAR_BTN_MAX_W;
+    }
+
+    int clock_x = SCREEN_WIDTH - (TASKBAR_CLOCK_W + 5);
+    int available_w = clock_x - TASKBAR_START_X - TASKBAR_CLOCK_MARGIN;
+
+    int total_gaps = (open_windows - 1) * TASKBAR_BTN_GAP;
+    int btn_w = (available_w - total_gaps) / open_windows;
+
+    if (btn_w > TASKBAR_BTN_MAX_W) btn_w = TASKBAR_BTN_MAX_W;
+    if (btn_w < TASKBAR_BTN_MIN_W) btn_w = TASKBAR_BTN_MIN_W;
+
+    return btn_w;
+}
+
+void UpdateTaskbar(int mouse_x, int mouse_y, int mouse_click) {
+    if (mouse_click == 0) return;
+
+    int sorted_idx[100];
+    int win_count = get_sorted_taskbar_windows(sorted_idx, 100);
+
+    int clock_x = SCREEN_WIDTH - (TASKBAR_CLOCK_W + 5);
+    int btn_w = get_taskbar_button_width_for_count(win_count);
+    int current_btn_x = TASKBAR_START_X;
+
+    for (int k = 0; k < win_count; k++) {
+        int i = sorted_idx[k];
+
+        if (current_btn_x + btn_w > clock_x - 4) {
+            break;
+        }
+
+        if (mouse_x >= current_btn_x && mouse_x < (current_btn_x + btn_w) &&
+            mouse_y >= (TASKBAR_Y + 5) && mouse_y < (TASKBAR_Y + 35)) {
+            
+            window_in_focus = Windows[i].id;
+            Windows[i].is_visible = 1;
+
+            if (i != 99) {
+                window_t target_window = Windows[i];
+                for (int q = i; q < 99; q++) {
+                    Windows[q] = Windows[q + 1];
+                }
+                Windows[99] = target_window;
+            }
+
+            is_start_menu_open = 0;
+            break;
+        }
+        current_btn_x += (btn_w + TASKBAR_BTN_GAP);
+    }
 }
 
 __attribute__((target("sse,sse2,mmx")))
@@ -288,17 +434,30 @@ void draw_taskbar() {
     draw_rect(0, TASKBAR_Y, SCREEN_WIDTH, 1, 0xFF, 0xFF, 0xFF, 0x90);
 
     draw_taskbar_button(5, TASKBAR_Y + 5, 70, 30, "Start", is_start_pressed);
-    draw_clock_field(SCREEN_WIDTH - 80, TASKBAR_Y + 5, 75, 30);
 
-    int start_x = 85;
-    int btn_w = 120;
+    int sorted_idx[100];
+    int win_count = get_sorted_taskbar_windows(sorted_idx, 100);   
+
+    int clock_x = SCREEN_WIDTH - (TASKBAR_CLOCK_W + 5);
+    draw_clock_field(SCREEN_WIDTH - 100, TASKBAR_Y + 5, 95, 30);
+
+    int start_x = TASKBAR_START_X;
+    int btn_w = get_taskbar_button_width_for_count(win_count);
     int btn_h = 30;
     int btn_y = TASKBAR_Y + 5;
-    int gap = 4;
+    int gap = TASKBAR_BTN_GAP;
     int current_btn_x = start_x;
 
-    for (int i = 0; i < 100; i++) {
+    for (int k = 0; k < win_count; k++) {
+
+        int i = sorted_idx[k];
+
         if (Windows[i].is_free == 1) {
+
+            if (current_btn_x + btn_w > clock_x - 4) {
+                break;
+            }
+
             
             int is_active = (window_in_focus == Windows[i].id);
 
@@ -309,8 +468,12 @@ void draw_taskbar() {
                               my >= btn_y         && my < (btn_y + btn_h));
 
             char clipped_title[128];
-            int max_text_w = btn_w - 22;
-            truncate_utf8_to_width(Windows[i].title, clipped_title, sizeof(clipped_title), max_text_w);
+            clipped_title[0] = '\0';
+
+            int max_text_w = btn_w - 16;
+            if (max_text_w > 8) {
+                truncate_utf8_to_width(Windows[i].title, clipped_title, sizeof(clipped_title), max_text_w);
+            }
             
             if (!is_active) {
                 if (is_hovered) {
@@ -1373,6 +1536,12 @@ void win_printf(const window_t* win, int x, int y, unsigned char r, unsigned cha
                     fmt++;
                 }
             }
+
+            int is_long_long = 0;
+            if (fmt[0] == 'l' && fmt[1] == 'l') {
+                is_long_long = 1;
+                fmt += 2;
+            }
             
             char temp_buf[256]; 
             char *src = temp_buf;
@@ -1405,8 +1574,13 @@ void win_printf(const window_t* win, int x, int y, unsigned char r, unsigned cha
                     break;
                 }
                 case 'u': {
-                    unsigned int u = va_arg(args, unsigned int);
-                    int_to_str(u, temp_buf, 10, 0, 0);
+                    if (is_long_long) {
+                        unsigned long long llu = va_arg(args, unsigned long long);
+                        int_to_str(llu, temp_buf, 10, 0, 0);
+                    } else {
+                        unsigned int u = va_arg(args, unsigned int);
+                        int_to_str(u, temp_buf, 10, 0, 0);
+                    }
                     while (temp_buf[len]) len++;
                     break;
                 }
@@ -1451,6 +1625,10 @@ void win_printf(const window_t* win, int x, int y, unsigned char r, unsigned cha
                     if (pad_char == '0') *out++ = '0'; 
                     if (width > 0) {
                         // Сделать да
+                    }
+                    if (is_long_long) {
+                        *out++ = 'l';
+                        *out++ = 'l';
                     }
                     *out++ = *fmt;
                     fmt++;

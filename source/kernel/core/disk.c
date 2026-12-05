@@ -292,7 +292,7 @@ static void cache_unpin_block(cache_entry_t* entry, uint8_t mark_dirty) {
     spin_unlock(&cache_lock);
 }
 
-int disk_read(int disk_id, uint64_t lba, uint32_t count, uint64_t target_addr) {
+int sys_disk_read(int disk_id, uint64_t lba, uint32_t count, uint64_t target_addr) {
     uint32_t sector_size = get_disk_sector_size(disk_id);
     if (sector_size == 0 || CACHE_BLOCK_SIZE % sector_size != 0) {
         return raw_disk_read(disk_id, lba, count, target_addr);
@@ -327,7 +327,7 @@ int disk_read(int disk_id, uint64_t lba, uint32_t count, uint64_t target_addr) {
     return 0;
 }
 
-int disk_write(int disk_id, uint64_t lba, uint32_t count, uint64_t source_addr) {
+int sys_disk_write(int disk_id, uint64_t lba, uint32_t count, uint64_t source_addr) {
     if (is_disk_read_only(disk_id)) {
         return -1; 
     }
@@ -427,6 +427,19 @@ void registerSATAPIDevices() {
 
 }
 
+uint8_t gpt_guid_to_mbr_type(uint64_t low, uint64_t high) {
+    if (low == 0x11D2F81FC12A7328ULL && high == 0x3BC93EC9A0004BBAULL) {
+        return 0xEF;
+    }
+    if (low == 0x4433B9E5EBD0A0A2ULL && high == 0xC79926B7B668C087ULL) {
+        return 0x07;
+    }
+    if (low == 0x477284830FC63DAFULL && high == 0xE47D47D8693D798EULL) {
+        return 0x83;
+    }
+    return 0x07;
+}
+
 void add_logical_partition(int disk_id, int64_t starting_lba, int64_t size_in_sectors, int64_t fs_type, int8_t bootable) {
     partitions[total_partitions].drive_index = disk_id;
     partitions[total_partitions].fs_type = fs_type;
@@ -436,37 +449,251 @@ void add_logical_partition(int disk_id, int64_t starting_lba, int64_t size_in_se
     total_partitions++;
 }
 
-extern uint32_t* fb_back_buffer;
-int test_very_y = 0;
+uint32_t gpt_crc32(const void* data, uint64_t length) {
+    const uint8_t* bytes = (const uint8_t*)data;
+    uint32_t crc = 0xFFFFFFFFU;
+
+    for (uint64_t i = 0; i < length; i++) {
+        crc ^= (uint32_t)(*(bytes + i));
+        for (int bit = 0; bit < 8; bit++) {
+            if (crc & 1) {
+                crc = (crc >> 1) ^ 0xEDB88320U;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    return ~crc;
+}
+
+void fill_gpt_entry(
+    uint8_t* entry_buf,
+    uint64_t type_low,
+    uint64_t type_high,
+    uint64_t uniq_low,
+    uint64_t uniq_high,
+    uint64_t start_lba,
+    uint64_t end_lba,
+    const char* ascii_name
+) {
+    memset(entry_buf, 0, 128);
+    *(uint64_t*)(entry_buf + 0)  = type_low;
+    *(uint64_t*)(entry_buf + 8)  = type_high;
+    *(uint64_t*)(entry_buf + 16) = uniq_low;
+    *(uint64_t*)(entry_buf + 24) = uniq_high;
+    *(uint64_t*)(entry_buf + 32) = start_lba;
+    *(uint64_t*)(entry_buf + 40) = end_lba;
+    *(uint64_t*)(entry_buf + 48) = 0;
+
+    uint16_t* name_utf16 = (uint16_t*)(entry_buf + 56);
+    for (int i = 0; i < 35 && *(ascii_name + i) != 0; i++) {
+        *(name_utf16 + i) = (uint16_t)(*(ascii_name + i));
+    }
+}
+
+int format_disk_gpt(
+    int drive_idx,
+    uint64_t total_sectors,
+    uint32_t esp_size_mb,
+    uint64_t* out_esp_start_lba,
+    uint64_t* out_esp_sectors,
+    uint64_t* out_os_start_lba,
+    uint64_t* out_os_sectors
+) {
+    if (total_sectors < 262144) {
+        return -1;
+    }
+    if (esp_size_mb < 64) {
+        esp_size_mb = 64;
+    }
+
+    uint8_t* work_buf = (uint8_t*)kmalloc(34 * 512);
+    if (!work_buf) {
+        return -2;
+    }
+    memset(work_buf, 0, 34 * 512);
+
+    uint8_t* mbr = work_buf;
+    MbrPartitionEntry* pmbr_entry = (MbrPartitionEntry*)(mbr + 0x1BE);
+    pmbr_entry->boot_indicator = 0x00;
+    pmbr_entry->starting_chs[0] = 0x00;
+    pmbr_entry->starting_chs[1] = 0x02;
+    pmbr_entry->starting_chs[2] = 0x00;
+    pmbr_entry->os_type = 0xEE;
+    pmbr_entry->ending_chs[0] = 0xFF;
+    pmbr_entry->ending_chs[1] = 0xFF;
+    pmbr_entry->ending_chs[2] = 0xFF;
+    pmbr_entry->starting_lba = 1;
+    pmbr_entry->size_in_sectors = (total_sectors - 1 > 0xFFFFFFFFULL)
+                                  ? 0xFFFFFFFFU
+                                  : (uint32_t)(total_sectors - 1);
+    *(mbr + 510) = 0x55;
+    *(mbr + 511) = 0xAA;
+
+    uint64_t first_usable = 34;
+    uint64_t last_usable  = total_sectors - 34;
+
+    uint64_t esp_start = 2048;
+    uint64_t esp_sects = (uint64_t)esp_size_mb * 2048ULL;
+    uint64_t esp_end   = esp_start + esp_sects - 1;
+
+    uint64_t os_start = (esp_end + 2048ULL) & ~2047ULL;
+    uint64_t os_end   = last_usable & ~2047ULL;
+    if (os_end > last_usable) {
+        os_end -= 2048ULL;
+    }
+    uint64_t os_sects = os_end - os_start + 1;
+
+    uint8_t* entries_base = work_buf + 1024;
+
+    fill_gpt_entry(
+        entries_base + 0,
+        0x11D2F81FC12A7328ULL, 0x3BC93EC9A0004BBAULL,
+        0x4F52414E47450001ULL, 0x1122334455667788ULL,
+        esp_start, esp_end,
+        "EFI System Partition"
+    );
+
+    fill_gpt_entry(
+        entries_base + 128,
+        0x4433B9E5EBD0A0A2ULL, 0xC79926B7B668C087ULL,
+        0x4F52414E47450002ULL, 0x8877665544332211ULL,
+        os_start, os_end,
+        "OrangeOS"
+    );
+
+    uint32_t entries_crc = gpt_crc32(entries_base, 128 * 128);
+
+    GptHeader* primary_hdr = (GptHeader*)(work_buf + 512);
+    primary_hdr->signature                   = 0x5452415020494645ULL;
+    primary_hdr->revision                    = 0x00010000U;
+    primary_hdr->header_size                 = 92;
+    primary_hdr->header_crc32                = 0;
+    primary_hdr->reserved                    = 0;
+    primary_hdr->my_lba                      = 1;
+    primary_hdr->alternate_lba               = total_sectors - 1;
+    primary_hdr->first_usable_lba            = first_usable;
+    primary_hdr->last_usable_lba             = last_usable;
+    primary_hdr->disk_guid_low               = 0x4F52414E47454F53ULL;
+    primary_hdr->disk_guid_high              = 0x9988776655443322ULL;
+    primary_hdr->partition_entry_lba         = 2;
+    primary_hdr->num_partition_entries       = 128;
+    primary_hdr->size_of_partition_entry     = 128;
+    primary_hdr->partition_entry_array_crc32 = entries_crc;
+
+    primary_hdr->header_crc32 = gpt_crc32(primary_hdr, 92);
+
+    for (uint64_t s = 0; s < 34; s++) {
+        sys_disk_write(drive_idx, s, 1, (uint64_t)(work_buf + s * 512));
+    }
+
+    uint64_t backup_entries_lba = total_sectors - 33;
+    for (uint64_t s = 0; s < 32; s++) {
+        sys_disk_write(drive_idx, backup_entries_lba + s, 1, (uint64_t)(entries_base + s * 512));
+    }
+
+    GptHeader* backup_hdr = (GptHeader*)(work_buf + 512);
+    backup_hdr->header_crc32        = 0;
+    backup_hdr->my_lba              = total_sectors - 1;
+    backup_hdr->alternate_lba       = 1;
+    backup_hdr->partition_entry_lba = backup_entries_lba;
+    backup_hdr->header_crc32        = gpt_crc32(backup_hdr, 92);
+
+    sys_disk_write(drive_idx, total_sectors - 1, 1, (uint64_t)backup_hdr);
+
+    kfree(work_buf);
+
+    if (out_esp_start_lba) *out_esp_start_lba = esp_start;
+    if (out_esp_sectors)   *out_esp_sectors   = esp_sects;
+    if (out_os_start_lba)  *out_os_start_lba  = os_start;
+    if (out_os_sectors)    *out_os_sectors    = os_sects;
+
+    return 0;
+}
+
+void parse_gpt_partitions(int drive_idx) {
+    uint8_t gpt_buf[512];
+    sys_disk_read(drive_idx, 1, 1, (uint64_t)gpt_buf);
+
+    GptHeader* hdr = (GptHeader*)gpt_buf;
+    if (hdr->signature != 0x5452415020494645ULL) {
+        return;
+    }
+
+    uint32_t entry_size = hdr->size_of_partition_entry;
+    uint32_t num_entries = hdr->num_partition_entries;
+    uint64_t current_lba = hdr->partition_entry_lba;
+
+    if (entry_size == 0 || entry_size > 512) {
+        return;
+    }
+
+    uint32_t entries_per_sector = 512 / entry_size;
+    uint32_t total_sectors = (num_entries + entries_per_sector - 1) / entries_per_sector;
+
+    for (uint32_t s = 0; s < total_sectors; s++) {
+        sys_disk_read(drive_idx, current_lba + s, 1, (uint64_t)gpt_buf);
+
+        for (uint32_t e = 0; e < entries_per_sector; e++) {
+            uint32_t global_idx = s * entries_per_sector + e;
+            if (global_idx >= num_entries) {
+                break;
+            }
+
+            GptPartitionEntry* entry = (GptPartitionEntry*)(gpt_buf + e * entry_size);
+
+            if (entry->type_guid_low == 0 && entry->type_guid_high == 0) {
+                continue;
+            }
+
+            if (entry->ending_lba >= entry->starting_lba) {
+                uint64_t sector_count = entry->ending_lba - entry->starting_lba + 1;
+                uint8_t pseudo_os_type = gpt_guid_to_mbr_type(entry->type_guid_low, entry->type_guid_high);
+                uint8_t is_bootable = (pseudo_os_type == 0xEF) ? 1 : 0;
+
+                add_logical_partition(drive_idx, entry->starting_lba, sector_count, pseudo_os_type, is_bootable);
+            }
+        }
+    }
+}
 
 void partition_scan_all_drives() {
     uint8_t sector_buf[512];
     
     for (int d = 0; d < total_drives; d++) {
 
-        kprintf(15, test_very_y, 0xFF, 0xFF, 0xFF, 0xFF, "Scanning disk %d of type %d on port %d...", d, drives[d].type, drives[d].port);
-        test_very_y += 15;
         if (drives[d].atapi == 1) {
-            kprintf(15, test_very_y, 0xFF, 0xFF, 0xFF, 0xFF, "Added ATAPI partition LBA 0, sectors %d, type 0x96 on drive %d", drives[d].sector_count, d);
-            test_very_y += 15;
             add_logical_partition(d, 0, drives[d].sector_count, 0x96, 1);
             continue;
         }
-        
-        int status = disk_read(d, 0, 1, (uint64_t)sector_buf);
-        if(status != 0) {
-            kprintf(15, 115, 0xFF, 0xFF, 0xFF, 0xFF, "Scanning disk %d of type %d on port %d... - ERROR! %d", d, drives[d].type, drives[d].port, status);
-            test_very_y += 15;
-        }
+
+        sys_disk_read(d, 0, 1, (uint64_t)sector_buf);
         
         if (sector_buf[510] == 0x55 && sector_buf[511] == 0xAA) {
             MbrPartitionEntry* table = (MbrPartitionEntry*)&sector_buf[0x1BE];
+
+            int is_gpt = 0;
+            for (int i = 0; i < 4; i++) {
+                if (table[i].os_type == 0xEE && table[i].size_in_sectors > 0) {
+                    is_gpt = 1;
+                    break;
+                }
+            }
+
+            if (is_gpt) {
+                parse_gpt_partitions(d);
+                continue;
+            }
             
             for (int i = 0; i < 4; i++) {
                 if (table[i].size_in_sectors > 0) {
-                    kprintf(15, test_very_y, 0xFF, 0xFF, 0xFF, 0xFF, "Added partition LBA %d, sectors %d, type %d on drive %d", table[i].starting_lba, table[i].size_in_sectors, table[i].os_type, d);
-                    test_very_y += 15;
-                    add_logical_partition(d, table[i].starting_lba, table[i].size_in_sectors, table[i].os_type, (table[i].boot_indicator == 0x80) ? 1 : 0);
+                    add_logical_partition(
+                        d,
+                        table[i].starting_lba,
+                        table[i].size_in_sectors,
+                        table[i].os_type,
+                        (table[i].boot_indicator == 0x80) ? 1 : 0
+                    );
                 }
             }
         }

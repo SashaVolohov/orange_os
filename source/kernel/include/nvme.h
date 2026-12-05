@@ -74,7 +74,14 @@ typedef struct {
     uint64_t disk_size_mb;
     uint64_t total_sectors;
     char model[41];
+    int supports_trim;
 } nvme_controller_t;
+
+typedef struct {
+    uint32_t cattr;
+    uint32_t nlb;
+    uint64_t slba;
+} __attribute__((packed)) nvme_dsm_range_t;
 
 #define NVME_CC_EN (1U << 0)
 #define NVME_CSTS_RDY (1U << 0)
@@ -90,3 +97,4 @@ int nvme_create_io_queues(int id);
 int nvme_read_sectors(uint64_t lba, uint16_t count, void* buffer, int id);
 int nvme_write_sectors(uint64_t lba, uint16_t count, const void* buffer, int id);
 int64_t nvme_get_sectors_count(int id);
+int nvme_trim_sectors(uint64_t lba, uint32_t count, int id);

@@ -14,6 +14,7 @@ section '.text' executable align 16
 public create_task
 public total_processes
 public process_table_ptr
+public current_task_index
 
 align 16
 tss0:

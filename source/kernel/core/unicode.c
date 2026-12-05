@@ -183,6 +183,8 @@ void draw_window_text(const window_t* win, const char *string, int x, int y, uin
     }
 }
 
+__attribute__((target("sse,sse2,mmx")))
+__attribute__((force_align_arg_pointer))
 int get_string_width(const char* str) {
     if (!str) return 0;
 
@@ -223,6 +225,8 @@ int get_string_width(const char* str) {
     return (current_width > max_width) ? current_width : max_width;
 }
 
+__attribute__((target("sse,sse2,mmx")))
+__attribute__((force_align_arg_pointer))
 void truncate_utf8_to_width(const char* src, char* dst, size_t dst_size, int max_width) {
     if (!src || !dst || dst_size == 0) return;
 

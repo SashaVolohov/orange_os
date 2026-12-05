@@ -1,4 +1,4 @@
-KHEAP_START equ 0x700000000000
+KHEAP_START equ 0xFFFFFFFFA0000000
 
 public kmalloc
 public kcalloc

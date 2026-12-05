@@ -1,4 +1,7 @@
+#pragma once
+
 #include <stdint.h>
+#include "vfs.h"
 
 struct cdfs_datetime {
     uint8_t year;
@@ -48,9 +51,11 @@ struct cdfs_pvd {
     uint32_t path_table_lba;
     uint32_t path_table_optional_lba;
     uint8_t  padding4[8];
-    
     struct cdfs_dir_record root_dir_record;
+    uint8_t  padding5[1858];
 } __attribute__((packed));
+
+void cdfs_register();
 
 int cdfs_get_file_info(int disk_id, const char* filename, uint32_t* out_lba, uint32_t* out_size);
 int64_t load_file_from_cdrom(int disk_id, const char* filename, uint64_t target_addr);

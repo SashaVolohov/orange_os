@@ -1,4 +1,5 @@
 #include "core.h"
+#include "https.h"
 
 void launch_browser();
 
@@ -26,6 +27,9 @@ typedef struct {
     char href[256];
     int x, y, w, h;
     int indent;
+    uint8_t* img_data;
+    size_t img_size;
+    int img_loaded;
 } RenderItem;
 
 #define MAX_RENDER_ITEMS 8192
@@ -45,4 +49,24 @@ typedef struct {
 
     char page_title[128];
 
+    uint32_t page_generation;
+
 } BrowserState;
+
+typedef struct {
+    int is_https;
+    uint16_t port;
+    char host[1024];
+    char path[1024];
+} parsed_url_t;
+
+typedef struct {
+    parsed_url_t url;
+    http_done_cb_t on_done;
+    void *user_data;
+} fetch_ctx_t;
+
+typedef struct {
+    RenderItem *item;
+    uint32_t generation;
+} img_fetch_ctx_t;

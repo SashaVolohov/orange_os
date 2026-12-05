@@ -19,6 +19,8 @@
 #include "https.h"
 #include "elf.h"
 #include "hdaudio.h"
+#include "fatfs_vfs.h"
+#include "console_vfs.h"
 
 #include "Am79C973.h"
 
@@ -289,28 +291,55 @@ uint64_t get_phys_from_pml4(uint64_t *pml4, uint64_t virt_addr) {
     return pt[pt_idx] & 0x000FFFFFFFFFF000ULL;
 }
 
-Partition* find_boot_partition(boot_info_t* boot_info) {
+uint8_t find_boot_partition(boot_info_t* boot_info) {
+
+    int exit_status = -1;
 
     uint8_t buf[2048];
+    char drive_letter = 'a';
+    int partition_on_drive_number = 1;
+    uint64_t last_drive = 0;
 
     for (int i = 0; i < get_partition_count(); i++) {
         Partition* p = get_partition(i);
         Drive* d = get_disk(p->drive_index);
 
+        if(last_drive != p->drive_index) {
+            last_drive = p->drive_index;
+            partition_on_drive_number = 1;
+        }
+
         size_t sector_size = (d->atapi == 1) ? 2048 : 100;
         uint64_t target_lba = (d->atapi == 1) ? 16 : p->start_lba;
 
-        flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
-
-        disk_read(p->drive_index, target_lba, 1, (uint64_t)buf);
+        sys_disk_read(p->drive_index, target_lba, 1, (uint64_t)buf);
 
         if (hash_fnv1a(buf, sector_size) == boot_info->boot_pvd_hash) {
-            return p;
+            if (vfs_mount("/", i, "fatfs") != 0) {
+                if (vfs_mount("/", i, "cdfs") != 0) {
+                    KeBugCheck(0x24);
+                }
+            }
+
+            exit_status = 0;
+        } else {
+
+            char mouth_path[512];
+            ksnprintf(mouth_path, sizeof(mouth_path), "/%s%c%d", d->type == 2 ? "nvme_" : "sd", drive_letter, partition_on_drive_number);
+            if (vfs_mount(mouth_path, i, "fatfs") != 0) {
+                if (vfs_mount(mouth_path, i, "cdfs") != 0) {
+                    continue;
+                }
+            }
+
+            drive_letter++;
+            partition_on_drive_number++;
+
         }
 
     }
 
-    return NULL;
+    return exit_status;
 }
 
 void KeBugCheck(int stopCode) {
@@ -322,6 +351,8 @@ void KeBugCheck(int stopCode) {
         KeBugInaccesibleBootDevice();
     } else if(stopCode == 0x23) {
         KeBugCriticalProcessDied();
+    } else if(stopCode == 0x24) {
+        KeBugUnmountableBootVolume();
     }
 }
 
@@ -668,6 +699,12 @@ int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args) {
                 }
             }
 
+            int is_long_long = 0;
+            if (fmt[0] == 'l' && fmt[1] == 'l') {
+                is_long_long = 1;
+                fmt += 2;
+            }
+
             char temp_buf[256];
             char *src = temp_buf;
             int len = 0;
@@ -696,8 +733,13 @@ int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args) {
                     break;
                 }
                 case 'u': {
-                    unsigned int u = va_arg(args, unsigned int);
-                    int_to_str(u, temp_buf, 10, 0, 0);
+                    if (is_long_long) {
+                        unsigned long long llu = va_arg(args, unsigned long long);
+                        int_to_str(llu, temp_buf, 10, 0, 0);
+                    } else {
+                        unsigned int u = va_arg(args, unsigned int);
+                        int_to_str(u, temp_buf, 10, 0, 0);
+                    }
                     while (temp_buf[len]) len++;
                     break;
                 }
@@ -730,6 +772,7 @@ int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args) {
                     put_buf_char(buffer, size, &pos, '%');
                     if (left_justify) put_buf_char(buffer, size, &pos, '-');
                     if (pad_char == '0') put_buf_char(buffer, size, &pos, '0');
+
                     put_buf_char(buffer, size, &pos, *fmt);
                     fmt++;
                     continue;
@@ -881,7 +924,7 @@ void draw_about_os_content(const window_t* win, int bx, int by, int bw, int bh) 
 
     draw_window_rect(win, 0, 0, win->width, win->height, 0xFF, 0xFF, 0xFF, 0xFF);
 
-    win_printf(win, 20, 20, 0x80, 0x00, 0x00, 0xFF, "OrangeOS Alpha 1.4 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
+    win_printf(win, 20, 20, 0x80, 0x00, 0x00, 0xFF, "OrangeOS Alpha 1.5 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
     draw_window_text(win, "Copyright(C) Alexander Volokhov, 2023-2026", 20, 35, 0x00, 0x00, 0x00, 0xFF);
 
     draw_window_button(win, 0, 0, &btn_ok);
@@ -949,6 +992,24 @@ void idt_set_tss_descriptor(uint8_t apic_id, uint64_t tss_address) {
     uint32_t base_high = (tss_address >> 32) & 0xFFFFFFFF;
     *(uint32_t*)&gdt_ptr[8] = base_high;
     *(uint32_t*)&gdt_ptr[12] = 0;
+}
+
+void* krealloc(void* ptr, size_t new_size) {
+    if (!ptr) return kmalloc(new_size);
+    if (new_size == 0) {
+        kfree(ptr);
+        return NULL;
+    }
+    void* new_ptr = kmalloc(new_size);
+    if (new_ptr) {
+        memcpy(new_ptr, ptr, new_size);
+        kfree(ptr);
+    }
+    return new_ptr;
+}
+
+int abs(int x) {
+    return x < 0 ? -x : x;
 }
 
 uint16_t get_tss_selector(uint8_t apic_id) {
@@ -1042,60 +1103,38 @@ void init_logical_processors() {
 
 }
 
-void LoadBackground(int disk_id) {
-    const char* background_file_name = "BACK_S.BMP";
-    
-    uint32_t file_lba = 0;
-    uint32_t file_size = 0;
-    
-    int res = cdfs_get_file_info(disk_id, background_file_name, &file_lba, &file_size);
-    background_file = (uintptr_t)kmalloc(file_size + 2048); 
+void LoadBackground() {
+    const char* background_file_name = "/BACK_S.BMP";
 
-    if (res <= 0 || background_file == 0) {
-        asm volatile("cli");
-        kprintf(0, 0, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS could not start because the following file is missing or corrupt:\n%s\nPlease re-install a copy of the above file.", background_file_name);
-        flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
-        Hold();
-    }
-    
-    int status = cdfs_read_file_data(disk_id, file_lba, file_size, (uint64_t)background_file);
+    void* tmp_buf = NULL;
 
-    if(status != 0) {
+    int read_bytes = vfs_read_entire_file(background_file_name, &tmp_buf, &background_size);
+    if(read_bytes <= 0) {
         asm volatile("cli");
         kprintf(0, 0, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS could not start because the following file is missing or corrupt:\n%s\nPlease re-install a copy of the above file.", background_file_name);
         flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
         Hold();
     }
 
-    background_size = file_size;
+    background_file = (uintptr_t)tmp_buf;
+
 }
 
-void LoadFont(int disk_id) {
-    const char* font_file_name = "INTER.TTF";
-    
-    uint32_t file_lba = 0;
-    uint32_t file_size = 0;
-    
-    int res = cdfs_get_file_info(disk_id, font_file_name, &file_lba, &file_size);
-    true_type_font_system_file = (uintptr_t)kmalloc(file_size + 2048); 
+void LoadFont() {
 
-    if (res <= 0 || true_type_font_system_file == 0) {
-        asm volatile("cli");
-        kprintf(0, 0, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS could not start because the following file is missing or corrupt:\n%s\nPlease re-install a copy of the above file.", font_file_name);
-        flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
-        Hold();
-    }
-    
-    int status = cdfs_read_file_data(disk_id, file_lba, file_size, (uint64_t)true_type_font_system_file);
+    const char* font_file_name = "/INTER.TTF";
 
-    if(status != 0) {
+    void* tmp_buf = NULL;
+
+    int read_bytes = vfs_read_entire_file(font_file_name, &tmp_buf, &true_type_font_system_size);
+    if(read_bytes <= 0) {
         asm volatile("cli");
         kprintf(0, 0, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS could not start because the following file is missing or corrupt:\n%s\nPlease re-install a copy of the above file.", font_file_name);
         flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
         Hold();
     }
 
-    true_type_font_system_size = file_size;
+    true_type_font_system_file = (uintptr_t)tmp_buf;
 
 }
 
@@ -1365,6 +1404,17 @@ void process_deferred_tasks() {
     }
 }
 
+void process_init_stdio(pcb_t* proc, vfs_file_t* console_file) {
+    for (int i = 0; i < MAX_PROCESS_FDS; i++) {
+        proc->fd_table[i] = NULL;
+    }
+
+    proc->fd_table[0] = console_file;
+    proc->fd_table[1] = console_file;
+    proc->fd_table[2] = console_file;
+    console_file->ref_count += 3;
+}
+
 int64_t CreateProcess(void (*entry_point)(void), const char* name) {
     pcb_t* pcb = NULL;
     uint32_t slot_index = 0;
@@ -1431,6 +1481,36 @@ int64_t CreateProcess(void (*entry_point)(void), const char* name) {
         : "r"(pcb->PCB_fpu_state) 
         : "memory"
     );
+
+    pcb->fd_table = (vfs_file_t**)alloc_page();
+    if(pcb->fd_table == 0) {
+        for (uint32_t p = 0; p < STACK_PAGES; p++) {
+            uint64_t vaddr = virt_stack_base + (p * 4096);
+            uint64_t paddr = virtual_to_physical(pt_begin, vaddr);
+            unmap_page(vaddr);
+            if (paddr) free_page(paddr);
+        }
+        free_page(pcb->PCB_fpu_state);
+        return -1;
+    }
+
+    vfs_file_t* con = vfs_get_console_file();
+    process_init_stdio(pcb, con);
+
+    pcb->cwd = kmalloc(4096);
+    if(pcb->cwd == 0) {
+        free_page((uint64_t)pcb->fd_table);
+        for (uint32_t p = 0; p < STACK_PAGES; p++) {
+            uint64_t vaddr = virt_stack_base + (p * 4096);
+            uint64_t paddr = virtual_to_physical(pt_begin, vaddr);
+            unmap_page(vaddr);
+            if (paddr) free_page(paddr);
+        }
+        free_page(pcb->PCB_fpu_state);
+    }
+
+    pcb->cwd[0] = '/';
+    pcb->cwd[1] = 0;
 
     uint64_t* stack_top = (uint64_t*)(virt_stack_base + STACK_SIZE - 8);
 
@@ -1506,6 +1586,13 @@ int64_t CreateUserProcess(uint8_t* elf_buffer, const char* name) {
         }
     }
 
+    pcb->fd_table = (vfs_file_t**)alloc_page();
+    if(pcb->fd_table == 0) {
+        free_user_pml4(user_pml4);
+        free_page((uint64_t)pcb->fd_table);
+        return -1;
+    }
+
     uint64_t slot_base = TASK_STACK_LIMIT + ((uint64_t)slot_index << SLOT_WINDOW_SHIFT);
     uint64_t kstack_base = slot_base + 4096;
 
@@ -1540,13 +1627,27 @@ int64_t CreateUserProcess(uint8_t* elf_buffer, const char* name) {
     uint64_t kstack_top_addr = kstack_base + STACK_SIZE;
     // pcb->kernel_stack_top = kstack_top_addr;
 
+
     pcb->PCB_fpu_state = alloc_page();
     if (!pcb->PCB_fpu_state) {
+        free_user_pml4(user_pml4);
         return -1;
     }
     asm volatile ("fninit\n\tfxsave (%0)" : : "r"(pcb->PCB_fpu_state) : "memory");
 
     uint64_t* stack_top = (uint64_t*)(kstack_top_addr - 8);
+
+    vfs_file_t* con = vfs_get_console_file();
+    process_init_stdio(pcb, con);
+
+    pcb->cwd = kmalloc(4096);
+    if(!pcb->cwd) {
+        free_user_pml4(user_pml4);
+        return -1;
+    }
+
+    pcb->cwd[0] = '/';
+    pcb->cwd[1] = 0;
 
     *stack_top = USER_SS;
     
@@ -1571,6 +1672,10 @@ int64_t CreateUserProcess(uint8_t* elf_buffer, const char* name) {
 
     total_processes++;
     return (int64_t)slot_index;
+}
+
+pcb_t* get_current_process() {
+    return &process_table_ptr[current_task_index];
 }
 
 int64_t KillProcess(uint32_t pid) {
@@ -1610,6 +1715,16 @@ int64_t KillProcess(uint32_t pid) {
     if (pcb->PCB_fpu_state != 0) {
         free_page(pcb->PCB_fpu_state);
         pcb->PCB_fpu_state = 0;
+    }
+
+    if (pcb->fd_table != 0) {
+        free_page((uint64_t)pcb->fd_table);
+        pcb->fd_table = 0;
+    }
+
+    if (pcb->cwd != 0) {
+        kfree(pcb->cwd);
+        pcb->cwd = 0;
     }
 
     if (total_processes > 0) {
@@ -1910,15 +2025,6 @@ void KiInitializeKernel() {
         netif_set_up(&g_am79c973_netif);
         dhcp_start(&g_am79c973_netif);
 
-        int year, month, day, hour, min, sec;
-        read_rtc(&year, &month, &day, &hour, &min, &sec);
-
-        uint64_t unix_timestamp = to_unix_timestamp(year, month, day, hour, min, sec);
-        uint32_t days = (uint32_t)(unix_timestamp / 86400) + 719528;
-        uint32_t seconds = (uint32_t)(unix_timestamp % 86400);
-
-        https_init(days, seconds);
-
     }
 
     draw_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x00, 0x00, 0xFF);
@@ -1954,12 +2060,16 @@ void KiInitializeKernel() {
     }
 
     draw_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x00, 0x00, 0xFF);
-    kprintf(290, 550, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS is trying to find a boot partition...");
+    kprintf(290, 550, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS is initializes the VFS...");
     flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
-    
-    Partition* bootPartition = find_boot_partition(boot_info);
 
-    if(bootPartition == NULL) {
+    vfs_init();
+    fatfs_register();
+    cdfs_register();
+    
+    status = find_boot_partition(boot_info);
+
+    if(status != 0) {
         KeBugCheck(0x22);
     }
 
@@ -1975,13 +2085,13 @@ void KiInitializeKernel() {
     kprintf(300, 550, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS is loading: BACK_S.BMP...");
     flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
 
-    LoadBackground(bootPartition->drive_index);
+    LoadBackground();
 
     draw_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x00, 0x00, 0xFF);
     kprintf(300, 550, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS is loading: INTER.TTF...");
     flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
 
-    LoadFont(bootPartition->drive_index);
+    LoadFont();
 
     if(os_state == 2) {
         KeSetupGraphic();
@@ -2002,7 +2112,12 @@ void KiInitializeKernel() {
         if(net_status != 0) {
             check_incoming_packets();
             sys_check_timeouts();
-            https_poll(&https_client);
+            for (int i = 0; i < MAX_ACTIVE_HTTPS; i++) {
+                https_req_t *req = active_https_reqs[i];
+                if (req != NULL && req->client.is_active) {
+                    https_poll(&req->client);
+                }
+            }
         }
 
         if (!is_process_alive("Display Window Manager")) {

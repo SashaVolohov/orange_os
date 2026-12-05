@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdarg.h>
 
+#include "vfs.h"
 #include "unicode.h"
 
 #define STACK_PAGES       4
@@ -62,6 +63,7 @@ extern uint16_t inw(uint16_t port);
 extern uint32_t inl(uint16_t port);
 
 extern int strcmp(const char *s1, const char *s2);
+extern int strncmp(const char *s1, const char *s2, size_t n);
 extern int memcmp(const void *s1, const void *s2, size_t n);
 
 #define USER_CS (0x20 | 3)
@@ -96,14 +98,19 @@ extern uint8_t nxe_supported;
 
 extern void* memcpy(void* dest, const void* src, size_t n);
 extern void *memset(void *s, int c, size_t n);
+extern char *strncpy(char *dest, const char *src, size_t n);
 
 extern size_t strlen(const char *restrict s);
 
 extern void*    kmalloc(uint64_t size);
 extern void*    kcalloc(size_t num, size_t size);
+void* krealloc(void* ptr, size_t new_size);
 extern void     kfree(void* ptr);
 
+int abs(int x);
+
 int ksnprintf(char *buffer, size_t size, const char *fmt, ...);
+int ksprintf(char *buffer, const char *fmt, ...);
 
 extern int get_used_memory_mb_no_popcnt();
 
@@ -111,6 +118,7 @@ extern void KeBugMemoryManagement();
 extern void KeBugACPIError();
 extern void KeBugInaccesibleBootDevice();
 extern void KeBugCriticalProcessDied();
+extern void KeBugUnmountableBootVolume();
 
 extern volatile int64_t cmos_ticks;
 
@@ -212,6 +220,7 @@ typedef struct {
     uint8_t is_setup;
     uint32_t vbe_modes_count;
     boot_vbe_mode_t* vbe_modes_list;
+    uint8_t is_uefi;
 } __attribute__((packed)) boot_info_t;
 
 typedef struct __attribute__((packed)) {
@@ -272,6 +281,8 @@ extern uint64_t get_used_memory_mb();
 extern int kbhit();
 
 int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args);
+void read_rtc(int *year, int *month, int *day, int *hour, int *min, int *sec);
+uint64_t to_unix_timestamp(int year, int month, int day, int hour, int min, int sec);
 
 extern uint64_t internet_packages_sended;
 extern uint64_t internet_packages_received;
@@ -322,11 +333,14 @@ extern ACPI_STATUS AcpiEnterSleepState(uint8_t sleep_state);
 #define TASK_STATE_ZOMBIE 4
 #define TASK_STACK_LIMIT 0xFFFF800000000000
 
+#define MAX_PROCESS_FDS 64
+#define MAX_PATH_LEN 256
+
 typedef struct {
     const char* name;
     uint64_t    PCB_fpu_state;
-    uint64_t    rcx;
-    uint64_t    rdx;
+    vfs_file_t** fd_table;
+    char*       cwd;
     uint64_t    rsi;
     uint64_t    rdi;
     uint64_t    rbp;
@@ -340,6 +354,9 @@ typedef struct {
 } __attribute__((packed)) pcb_t;
 
 extern pcb_t* process_table_ptr;
+extern uint32_t current_task_index;
+
+pcb_t* get_current_process();
 
 _Static_assert(sizeof(pcb_t) == 112, "PCB size mismatch! Must be 112 bytes.");
 

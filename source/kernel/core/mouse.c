@@ -56,13 +56,13 @@ void handle_mouse_click(int mx, int my, int is_left_button_pressed) {
                         is_start_menu_open = 0;
                         
                         if(active_menu_item == 0) {
-                            openFileExplorer();
+                            open_file_explorer("/");
                         } else if(active_menu_item == 1) {
                             launch_browser();
                         } else if(active_menu_item == 2) {
                             openCalc();
                         } else if (active_menu_item == 3) {
-                            openNotepad();
+                            open_notepad(NULL);
                         } else if (active_menu_item == 4) {
                             openDeviceManager();
                         } else if(active_menu_item == 5) {

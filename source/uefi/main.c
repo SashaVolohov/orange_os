@@ -1,4 +1,4 @@
-#define KHEAP_START 0x700000000000ULL
+#define KHEAP_START 0xFFFFFFFFA0000000
 
 #define MAX_PROCESSES 32
 #define TASK_STATE_EMPTY   0
@@ -259,6 +259,7 @@ typedef struct __attribute__((packed)) {
     unsigned char  is_setup;
     unsigned int   vbe_modes_count;
     void*          vbe_modes_list;
+    unsigned char is_uefi;
 } boot_info_t;
 
 typedef struct {
@@ -1699,6 +1700,7 @@ void finalize_and_boot_kernel(
     bi->boot_pvd_hash = compute_uefi_boot_hash(image_handle, bs, &loading_drive, &bytes_per_sector);
     bi->loading_drive = loading_drive;
     bi->drive_params.bytes_per_sector = bytes_per_sector;
+    bi->is_uefi = 1;
 
     unsigned long long map_size = 0;
     unsigned long long map_key = 0;
@@ -1835,7 +1837,7 @@ efi_status_t efi_main(efi_handle_t image_handle, efi_system_table_t *system_tabl
                             );
 
                         } else {
-                            system_table->con_out->output_string(system_table->con_out, L"OrangeOS can not start because the following file the missing or corrupt:\n\nOROSKRNL.ELF\n\nPlease re-install a copy of the above file.");
+                            system_table->con_out->output_string(system_table->con_out, L"OrangeOS can not start because the following file the missing or corrupt:\r\n\r\nOROSKRNL.ELF\r\n\r\nPlease re-install a copy of the above file.");
                             print_status(system_table->con_out, elf_status);
                         }
 
@@ -1844,11 +1846,11 @@ efi_status_t efi_main(efi_handle_t image_handle, efi_system_table_t *system_tabl
                         print_status(system_table->con_out, acpi_status);
                     }
                 } else {
-                    system_table->con_out->output_string(system_table->con_out, L"OrangeOS can not start because the following file the missing or corrupt:\n\nOROSKRNL.ELF\n\nPlease re-install a copy of the above file.");
+                    system_table->con_out->output_string(system_table->con_out, L"OrangeOS can not start because the following file the missing or corrupt:\r\n\r\nOROSKRNL.ELF\r\n\r\nPlease re-install a copy of the above file.");
                 }
 
             } else {
-                system_table->con_out->output_string(system_table->con_out, L"OrangeOS failed to initialize memory subsystem. The system can not continue.\r\n");
+                system_table->con_out->output_string(system_table->con_out, L"OrangeOS failed to initialize memory subsystem. The system can not continue.\r\n\r\n");
             }
         }
     } else {

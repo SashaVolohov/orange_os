@@ -67,6 +67,7 @@ cp source/uefi/BOOTX64.EFI iso_root/EFI/BOOT/
 cp images/BACK_S.BMP iso_root/BACK_S.BMP
 
 cp fonts/Inter.ttf iso_root/INTER.TTF
+cp README.txt iso_root/README.TXT
 
 dd if=/dev/zero of=iso_root/boot/efiboot.img bs=1k count=8192
 mkfs.vfat iso_root/boot/efiboot.img

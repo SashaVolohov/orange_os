@@ -1,0 +1,1 @@
+void fatfs_register();

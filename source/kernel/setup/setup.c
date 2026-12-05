@@ -366,7 +366,7 @@ int handle_delete_partition(int drive_id, Drive* drive) {
         part_ptr[i] = 0x00;
     }
 
-    int status = disk_write(drive_id, 0, 1, (uint64_t)mbr_buffer);
+    int status = sys_disk_write(drive_id, 0, 1, (uint64_t)mbr_buffer);
     if(status != ATA_SUCCESS) SetupATAError();
 
     int partitions_count = parse_partitions(mbr_buffer, drive->sector_count);
@@ -392,7 +392,7 @@ void commit_new_partition_to_mbr(uint64_t size_mb, uint64_t start_lba, int drive
 
             mbr->boot_signature = 0xAA55;
 
-            int status = disk_write(drive_id, 0, 1, (uint64_t)mbr_buffer);
+            int status = sys_disk_write(drive_id, 0, 1, (uint64_t)mbr_buffer);
             if(status != ATA_SUCCESS) SetupATAError();
             break;
         }
@@ -615,7 +615,7 @@ void SetupCopyFiles(uint64_t start_lba, int disk_id) {
         }
     }
     
-    disk_write(disk_id, 0, 1, (uint64_t)&mbr_buffer);
+    sys_disk_write(disk_id, 0, 1, (uint64_t)&mbr_buffer);
 
     // _VBRSEC0 _VBRSEC1
 
@@ -642,13 +642,13 @@ void SetupCopyFiles(uint64_t start_lba, int disk_id) {
     read_atapi_sector((void*)virtual_to_physical(pt_begin, (uint64_t)vbr_0_buffer), file_lba, (file_size + 2047) / 2048, 0xB0);
 
     fat32_vbr_t real_vbr;
-    status = disk_read(disk_id, start_lba + 0, 1, (uint64_t)&real_vbr);
+    status = sys_disk_read(disk_id, start_lba + 0, 1, (uint64_t)&real_vbr);
     if(status != ATA_SUCCESS) SetupATAError();
     
     memcpy(real_vbr.boot_code, vbr_0_buffer->boot_code, 420);
     
-    disk_write(disk_id, start_lba, 1, (uint64_t)&real_vbr);
-    disk_write(disk_id, start_lba+6, 1, (uint64_t)&real_vbr);
+    sys_disk_write(disk_id, start_lba, 1, (uint64_t)&real_vbr);
+    sys_disk_write(disk_id, start_lba+6, 1, (uint64_t)&real_vbr);
 
 
 
@@ -675,7 +675,7 @@ void SetupCopyFiles(uint64_t start_lba, int disk_id) {
     }
 
     read_atapi_sector((void*)virtual_to_physical(pt_begin, (uint64_t)vbr_1_buffer), file_lba, (file_size + 2047) / 2048, 0xB0);
-    disk_write(disk_id, start_lba+2, 4, vbr_1_buffer);
+    sys_disk_write(disk_id, start_lba+2, 4, vbr_1_buffer);
 
     Hold();
 
@@ -732,23 +732,23 @@ void perform_formatting(uint64_t start_lba, uint64_t sector_count, int mode, int
 
     uint8_t sector_buffer[512];
 
-    int status = disk_write(disk_id, start_lba + 0, 1, (uint64_t)&vbr);
+    int status = sys_disk_write(disk_id, start_lba + 0, 1, (uint64_t)&vbr);
     if(status != ATA_SUCCESS) SetupATAError();
 
-    status = disk_write(disk_id, start_lba + 1, 1, (uint64_t)&fsinfo);
+    status = sys_disk_write(disk_id, start_lba + 1, 1, (uint64_t)&fsinfo);
     if(status != ATA_SUCCESS) SetupATAError();
 
-    status = disk_write(disk_id, start_lba + 6, 1, (uint64_t)&vbr);
+    status = sys_disk_write(disk_id, start_lba + 6, 1, (uint64_t)&vbr);
     if(status != ATA_SUCCESS) SetupATAError();
 
-    status = disk_write(disk_id, start_lba + 7, 1, (uint64_t)&fsinfo);
+    status = sys_disk_write(disk_id, start_lba + 7, 1, (uint64_t)&fsinfo);
     if(status != ATA_SUCCESS) SetupATAError();
 
     memset(sector_buffer, 0, 512);
     for (uint64_t i = 2; i < reserved_sectors; i++) {
         if (i != 6 && i != 7) {
 
-            status = disk_write(disk_id, start_lba + i, 1, (uint64_t)sector_buffer);
+            status = sys_disk_write(disk_id, start_lba + i, 1, (uint64_t)sector_buffer);
             if(status != ATA_SUCCESS) SetupATAError();
         }
     }
@@ -765,12 +765,12 @@ void perform_formatting(uint64_t start_lba, uint64_t sector_count, int mode, int
         fat_table[1] = 0xFFFFFFFF;
         fat_table[2] = 0x0FFFFFFF;
 
-        status = disk_write(disk_id, fat_start_lba, 1, (uint64_t)sector_buffer);
+        status = sys_disk_write(disk_id, fat_start_lba, 1, (uint64_t)sector_buffer);
         if(status != ATA_SUCCESS) SetupATAError();
 
         memset(sector_buffer, 0, 512);
         for (uint64_t i = 1; i < fat_size_sectors; i++) {
-            status = disk_write(disk_id, fat_start_lba+i, 1, (uint64_t)sector_buffer);
+            status = sys_disk_write(disk_id, fat_start_lba+i, 1, (uint64_t)sector_buffer);
             if(status != ATA_SUCCESS) SetupATAError();
         }
     }
@@ -778,7 +778,7 @@ void perform_formatting(uint64_t start_lba, uint64_t sector_count, int mode, int
     uint64_t root_lba = start_lba + reserved_sectors + (fat_count * fat_size_sectors);
     memset(sector_buffer, 0, 512);
     for (uint8_t i = 0; i < sectors_per_cluster; i++) {
-        status = disk_write(disk_id, root_lba + i, 1, (uint64_t)sector_buffer);
+        status = sys_disk_write(disk_id, root_lba + i, 1, (uint64_t)sector_buffer);
         if(status != ATA_SUCCESS) SetupATAError();
     }
 
@@ -802,7 +802,7 @@ void perform_formatting(uint64_t start_lba, uint64_t sector_count, int mode, int
                 old_progress = int_progress;
             }
 
-            status = disk_write(disk_id, i, 1, (uint64_t)sector_buffer);
+            status = sys_disk_write(disk_id, i, 1, (uint64_t)sector_buffer);
             if(status != ATA_SUCCESS) SetupATAError();
         }
 
@@ -1226,7 +1226,7 @@ void showPartitions() {
 void mouse_setup_welcome_window(const window_t* win, int click_x, int click_y, int is_left_pressed) {
     if (is_button_clicked(&btn_setup_welcome_next, click_x, click_y, is_left_pressed)) {
 
-        int status = disk_read(setup_drive_id, 0, 1, (uint64_t)&mbr_buffer);
+        int status = sys_disk_read(setup_drive_id, 0, 1, (uint64_t)&mbr_buffer);
         if(status != ATA_SUCCESS) SetupATAError();
 
         btn_setup_welcome_next.is_pressed = 0;

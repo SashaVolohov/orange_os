@@ -53,13 +53,42 @@ typedef struct cache_entry {
     struct cache_entry* hash_next;
 } cache_entry_t;
 
+typedef struct __attribute__((packed)) {
+    uint64_t signature;
+    uint32_t revision;
+    uint32_t header_size;
+    uint32_t header_crc32;
+    uint32_t reserved;
+    uint64_t my_lba;
+    uint64_t alternate_lba;
+    uint64_t first_usable_lba;
+    uint64_t last_usable_lba;
+    uint64_t disk_guid_low;
+    uint64_t disk_guid_high;
+    uint64_t partition_entry_lba;
+    uint32_t num_partition_entries;
+    uint32_t size_of_partition_entry;
+    uint32_t partition_entry_array_crc32;
+} GptHeader;
+
+typedef struct __attribute__((packed)) {
+    uint64_t type_guid_low;
+    uint64_t type_guid_high;
+    uint64_t unique_guid_low;
+    uint64_t unique_guid_high;
+    uint64_t starting_lba;
+    uint64_t ending_lba;
+    uint64_t attributes;
+    uint16_t partition_name_utf16_0;
+} GptPartitionEntry;
+
 Drive* get_disk(int drive);
 int get_drives_count();
 void registerATADevices();
 void registerSATADevices();
 void registerSATAPIDevices();
-int disk_read(int disk_id, uint64_t lba, uint32_t count, uint64_t target_addr);
-int disk_write(int disk_id, uint64_t lba, uint32_t count, uint64_t source_addr);
+int sys_disk_read(int disk_id, uint64_t lba, uint32_t count, uint64_t target_addr);
+int sys_disk_write(int disk_id, uint64_t lba, uint32_t count, uint64_t source_addr);
 
 void partition_scan_all_drives();
 Partition* get_partition(int partition);
@@ -68,3 +97,5 @@ void registerDisk(uint64_t type, uint8_t port, uint8_t port2, uint64_t sector_co
 void disk_cache_init();
 void kernel_cache_sync_thread();
 int disk_sync(int disk_id);
+uint8_t is_disk_read_only(int disk_id);
+int get_disk_sector_size(int disk_id);

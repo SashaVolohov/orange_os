@@ -15,6 +15,7 @@ public KeBugMemoryManagement
 public KeBugACPIError
 public KeBugInaccesibleBootDevice
 public KeBugCriticalProcessDied
+public KeBugUnmountableBootVolume
 
 align 16
 idt_pointer:
@@ -71,7 +72,13 @@ clear_screen:
 
 mov rsi, [lfb_buffer_addr]
 
-mov eax, 480000
+mov rdx, 0
+mov rcx, 0
+mov dx, [vbe_hor_size]
+movzx eax, dx
+mov cx, [vbe_ver_size]
+movzx ecx, cx
+imul eax, ecx
 
 .gui_screen:
 
@@ -366,7 +373,23 @@ call save_reg
 
 mov [interrupt_number], 13
 
+mov rax, [rsp + 0]
+mov [general_code], rax
+
+mov rax, [rsp + 8]
+mov [general_rip], rax
+
 call clear_screen
+
+mov r15, [general_rip]
+mov r14, bsod_0D_text
+mov r13, 71
+call format_string_with_64_int
+
+mov r15, [general_code]
+mov r14, bsod_0D_text
+mov r13, 51
+call format_string_with_64_int
 
 mov r13, bsod_0D_text
 mov r15d, 0
@@ -730,6 +753,27 @@ call draw_text
 
 jmp draw_dump
 
+KeBugUnmountableBootVolume:
+
+mov [interrupt_number], 24
+
+cli
+
+call save_reg
+call clear_screen
+
+mov r13, bsod_24_text
+mov r15d, 0
+mov r14d, 0
+mov cl, 0FFh
+mov bh, 0FFh
+mov bl, 0FFh
+mov ch, 0FFh
+call draw_text
+
+
+jmp draw_dump
+
 draw_dump:
 
 mov r15d, [efer_bsod]
@@ -873,8 +917,10 @@ mov rdi, 0
 mov rsi, 0
 mov rdi, [lfb_mouse_addr]
 mov rsi, [lfb_buffer_addr]
-mov rdx, 800
-mov rcx, 600
+mov rdx, 0
+mov rcx, 0
+mov dx, [vbe_hor_size]
+mov cx, [vbe_ver_size]
 call flip_buffers
 
 hlt
@@ -893,7 +939,7 @@ bsod_09_text db '*** STOP: 0x00000009 (UNEXPECTED_KERNEL_MODE_TRAP)',0
 bsod_0A_text db '*** STOP: 0x0000000A (IRQL_NOT_LESS_OR_EQUAL)',0
 bsod_0B_text db '*** STOP: 0x0000000B (UNEXPECTED_KERNEL_MODE_TRAP)',0
 bsod_0C_text db '*** STOP: 0x0000000C (UNEXPECTED_KERNEL_MODE_TRAP)',0
-bsod_0D_text db '*** STOP: 0x0000000D (KMODE_EXCEPTION_NOT_HANDLED)',0
+bsod_0D_text db '*** STOP: 0x0000000D (KMODE_EXCEPTION_NOT_HANDLED, 0x0000000000000000, 0x0000000000000000)',0
 bsod_text db '*** STOP: 0x0000000E (PAGE_FAULT_IN_NONPAGED_AREA, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000)',0
 bsod_0F_text db '*** STOP: 0x0000000F (UNEXPECTED_KERNEL_MODE_TRAP)',0
 bsod_10_text db '*** STOP: 0x00000010 (UNEXPECTED_KERNEL_MODE_TRAP)',0
@@ -911,6 +957,7 @@ bsod_20_text db '*** STOP: 0x00000020 (MEMORY_MANAGEMENT)',0
 bsod_21_text db '*** STOP: 0x00000021 (ACPI_BIOS_ERROR)',0
 bsod_22_text db '*** STOP: 0x00000022 (INACCESSIBLE_BOOT_DEVICE)',0
 bsod_23_text db '*** STOP: 0x00000023 (CRITICAL_PROCESS_DIED)',0
+bsod_24_text db '*** STOP: 0x00000024 (UNMOUNTABLE_BOOT_VOLUME)',0
 bsod_efer db 'EFER: 0x00000000',0
 bsod_rax db 'RAX: 0x0000000000000000, RBX: 0x0000000000000000',0
 bsod_rcx db 'RCX: 0x0000000000000000, RDX: 0x0000000000000000',0
@@ -942,6 +989,9 @@ rflags_bsod dq 0
 
 page_error_code dq 0xFFFFFFFFFFFFFFFF
 page_rip_code dq 0xFFFFFFFFFFFFFFFF
+
+general_rip dq 0xFFFFFFFFFFFFFFFF
+general_code dq 0xFFFFFFFFFFFFFFFF
 
 init_pic:
     mov al, 0x11

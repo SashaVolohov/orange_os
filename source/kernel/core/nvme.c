@@ -208,7 +208,6 @@ command_completed:
 }
 
 void nvme_identify_disk(int id) {
-
     uint8_t* identify_buffer = (uint8_t*)alloc_page();
     if (!identify_buffer) return;
 
@@ -218,21 +217,20 @@ void nvme_identify_disk(int id) {
     cmd.opc = 0x06;
     cmd.nsid = 0;
     cmd.prp1 = phys_buffer;
-    
     cmd.cdw10 = 1; 
 
     nvme_cpl_t cpl = {0};
     if (nvme_submit_admin_cmd(&cmd, &cpl, id)) {
-
         for (int i = 0; i < 40; i++) {
             nvme_controllers[id].model[i] = identify_buffer[24 + i]; 
         }
         nvme_controllers[id].model[40] = '\0'; 
 
+        uint16_t oncs = *(uint16_t*)(&identify_buffer[520]);
+        nvme_controllers[id].supports_trim = (oncs & (1 << 2)) ? 1 : 0;
     }
 
     free_page((uintptr_t)identify_buffer);
-
 }
 
 void nvme_identify_namespace(int id) {
@@ -443,4 +441,35 @@ int nvme_write_sectors(uint64_t lba, uint16_t count, const void* buffer, int id)
     nvme_cpl_t cpl = {0};
     
     return nvme_submit_io_cmd(&cmd, &cpl, id); 
+}
+
+int nvme_trim_sectors(uint64_t lba, uint32_t count, int id) {
+    if (id < 0 || id >= nvme_controller_count) return 0;
+    if (!nvme_controllers[id].supports_trim) return 0;
+    if (count == 0) return 1;
+
+    nvme_dsm_range_t* range = (nvme_dsm_range_t*)alloc_page();
+    if (!range) return 0;
+
+    range->cattr = 0;
+    range->nlb   = count;
+    range->slba  = lba;
+
+    asm volatile("clflush (%0)" :: "r"(range) : "memory");
+    asm volatile("sfence" ::: "memory");
+
+    uint64_t phys_buffer = virtual_to_physical(pt_begin, (uintptr_t)range);
+
+    nvme_cmd_t cmd = {0};
+    cmd.opc   = 0x09;
+    cmd.nsid  = 1;
+    cmd.prp1  = phys_buffer;
+    cmd.cdw10 = 0;
+    cmd.cdw11 = (1 << 2);
+
+    nvme_cpl_t cpl = {0};
+    int res = nvme_submit_io_cmd(&cmd, &cpl, id);
+
+    free_page((uintptr_t)range);
+    return res;
 }

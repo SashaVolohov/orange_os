@@ -104,7 +104,31 @@ je KeBugMemoryManagement
 mov [rbx], rax
 fxsave [rax]
 
-sub rbx, 8
+add rbx, 8
+
+push rbx
+call alloc_page
+pop rbx
+
+test rax, rax
+je KeBugMemoryManagement
+
+mov [rbx], rax
+
+add rbx, 8
+
+push rbx
+call alloc_page
+pop rbx
+
+test rax, rax
+je KeBugMemoryManagement
+
+mov [rbx], rax
+mov [rax], byte '/'
+mov [rax+1], byte 0
+
+sub rbx, 24
 mov rcx, [rbx + PCB_rsp]
 add rcx, 120
 mov rdx, kernel_idle_task
@@ -126,7 +150,32 @@ je KeBugMemoryManagement
 mov [rbx], rax
 fxsave [rax]
 
-sub rbx, 8
+add rbx, 8
+
+push rbx
+call alloc_page
+pop rbx
+
+test rax, rax
+je KeBugMemoryManagement
+
+mov [rbx], rax
+
+add rbx, 8
+
+push rbx
+call alloc_page
+pop rbx
+
+test rax, rax
+je KeBugMemoryManagement
+
+mov [rbx], rax
+
+mov [rax], byte '/'
+mov [rax+1], byte 0
+
+sub rbx, 24
 
 check_popcnt:
     mov eax, 1
@@ -437,6 +486,8 @@ call hda_setup_output_stream
 call init_dynamic_idt
 call init_syscall_interface
 
+and rsp, -16
+xor rbp, rbp
 call KiInitializeKernel
 
 kernel_idle_task:

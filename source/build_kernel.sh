@@ -23,7 +23,7 @@ for file in kernel/core/*.c kernel/setup/*.c lwip/src/core/*.c lwip/src/core/ipv
         safe_dir_name=$(echo "$dir_name" | tr '/' '_')
         obj_name="build_obj/${safe_dir_name}_${file_name}.o"
         
-        if [[ "$file_name" == "font" ]]; then
+        if [[ "$file_name" == "font" || "$file_name" == "images" ]]; then
             CURRENT_CFLAGS="$SSE_CFLAGS"
             echo "Компиляция (с SSE/FPU) $file -> $obj_name..."
         else
