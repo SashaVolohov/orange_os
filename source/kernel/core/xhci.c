@@ -1,8 +1,7 @@
 #include "core.h"
 #include "pci.h"
 #include "xhci.h"
-
-int man_begin = 0;
+#include "devices.h"
 
 xhci_caps_t caps;
 
@@ -340,6 +339,10 @@ void xhci_check_events(uintptr_t xhci_base) {
                                     dev->type = USB_DEV_UNKNOWN;
                                 }
 
+                                dev->usb_class_code = ((uint32_t)interface_class << 16) |
+                                    ((uint32_t)interface_subclass << 8) |
+                                    ((uint32_t)interface_protocol);
+
                                 in_valid_msc_interface = 1;
 
                             } else {
@@ -492,6 +495,10 @@ void xhci_probe_ports(uintptr_t xhci_base) {
                             asm volatile("mfence" ::: "memory");
                             asm volatile("clflush %0" : : "m"(*(dev->desc_buffer_virt)));
 
+                            usb_device_descriptor_t* dev_desc = (usb_device_descriptor_t*)dev->desc_buffer_virt;
+                            dev->vendor_id  = dev_desc->idVendor;
+                            dev->product_id = dev_desc->idProduct;
+
                             if(usb_devices[usb_device_slot_id].config_returned != 0) {
 
                                 xhci_set_configuration(xhci_base, usb_device_slot_id, 1);
@@ -510,6 +517,8 @@ void xhci_probe_ports(uintptr_t xhci_base) {
                                         xhci_get_full_configuration_descriptor(xhci_base, usb_device_slot_id, usb_devices[usb_device_slot_id].cfg->wTotalLength);
                                         sleep_ms(1000);
                                         xhci_check_events(xhci_addr);
+
+                                        registerDevice(BUS_TYPE_USB, dev->usb_class_code, dev->vendor_id, dev->product_id, NULL, dev);
 
                                         if(usb_devices[usb_device_slot_id].type == USB_DEV_MASS_STORAGE && usb_devices[usb_device_slot_id].max_packet_size != 0) {
 
@@ -1300,3 +1309,58 @@ int xhci_disk_read_sector(int slot_id, uint64_t lba, uint64_t target_addr) {
     memcpy((void*)target_addr, disk_buffer_virt, 512);
     return 0;
 }
+
+static int xhci_probe(device_t* dev, const device_match_t* match) {
+
+    (void)match;
+
+    pci_device_t* xhci_pci = (pci_device_t*)dev->bus_data;
+    if (!xhci_pci) return -1;
+
+    enable_xhci_pci_bus(xhci_pci);
+
+    intel_xhci_route_ports(xhci_pci);
+
+    uintptr_t base = get_xhci_base_address(xhci_pci);
+    if (base == 0) return -1;
+    xhci_bios_handoff(base);
+    xhci_read_capabilities(base);
+    xhci_reset_controller(base);
+
+    xhci_init_dcbaa(base);
+    xhci_init_command_ring(base);
+    xhci_init_event_ring(base);
+    xhci_finalize_controller_init(base);
+
+    xhci_start_controller(base);
+    xhci_probe_ports(base);
+
+    return 0;
+}
+
+static void xhci_remove(device_t* dev) {
+
+    (void)dev;
+
+    if (xhci_addr != 0) {
+        uintptr_t op_base = xhci_addr + caps.op_regs_offset;
+        *(volatile uint32_t*)(op_base + XHCI_OP_USBCMD) &= ~XHCI_CMD_RS;
+    }
+}
+
+static const device_match_t xhci_matches[] = {
+    {
+        .bus         = BUS_TYPE_PCI,
+        .match_flags = MATCH_CLASS,
+        .class_code  = (PCI_CLASS_SERIAL_BUS << 16) | (PCI_SUBCLASS_USB << 8) | PCI_PROGIF_XHCI,
+        .class_mask  = 0xFFFFFF
+    },
+    { 0 }
+};
+
+driver_t xhci_driver = {
+    .name        = "xhci",
+    .match_table = xhci_matches,
+    .probe       = xhci_probe,
+    .remove      = xhci_remove
+};

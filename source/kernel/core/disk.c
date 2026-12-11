@@ -21,6 +21,8 @@ static spinlock_t cache_lock;
 
 static uint64_t last_sample_tick = 0;
 
+extern uint32_t* fb_back_buffer;
+
 int raw_disk_read(int disk_id, uint64_t lba, uint32_t count, uint64_t target_addr) {
 
     if(disk_id < 0 || disk_id >= 32) return -1;
@@ -446,6 +448,7 @@ void add_logical_partition(int disk_id, int64_t starting_lba, int64_t size_in_se
     partitions[total_partitions].is_active = bootable;
     partitions[total_partitions].sector_count = size_in_sectors;
     partitions[total_partitions].start_lba = starting_lba;
+
     total_partitions++;
 }
 
@@ -698,6 +701,7 @@ void partition_scan_all_drives() {
             }
         }
     }
+
 }
 
 Partition* get_partition(int partition) {

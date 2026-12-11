@@ -155,6 +155,11 @@ typedef struct {
 
     uint8_t interface_number;
 
+    uint16_t vendor_id;
+    uint16_t product_id;
+    uint32_t usb_class_code;
+
+
 } usb_device_t;
 
 #define MAX_USB_DEVICES 32

@@ -21,6 +21,7 @@
 #include "hdaudio.h"
 #include "fatfs_vfs.h"
 #include "console_vfs.h"
+#include "ntfs.h"
 
 #include "Am79C973.h"
 
@@ -307,6 +308,7 @@ uint8_t find_boot_partition(boot_info_t* boot_info) {
         if(last_drive != p->drive_index) {
             last_drive = p->drive_index;
             partition_on_drive_number = 1;
+            drive_letter++;
         }
 
         size_t sector_size = (d->atapi == 1) ? 2048 : 100;
@@ -315,9 +317,11 @@ uint8_t find_boot_partition(boot_info_t* boot_info) {
         sys_disk_read(p->drive_index, target_lba, 1, (uint64_t)buf);
 
         if (hash_fnv1a(buf, sector_size) == boot_info->boot_pvd_hash) {
-            if (vfs_mount("/", i, "fatfs") != 0) {
-                if (vfs_mount("/", i, "cdfs") != 0) {
-                    KeBugCheck(0x24);
+            if (vfs_mount("/", i, "cdfs") != 0) {
+                if (vfs_mount("/", i, "ntfs") != 0) {
+                    if(vfs_mount("/", i, "fatfs") != 0) {
+                        KeBugCheck(0x24);
+                    }
                 }
             }
 
@@ -326,13 +330,14 @@ uint8_t find_boot_partition(boot_info_t* boot_info) {
 
             char mouth_path[512];
             ksnprintf(mouth_path, sizeof(mouth_path), "/%s%c%d", d->type == 2 ? "nvme_" : "sd", drive_letter, partition_on_drive_number);
-            if (vfs_mount(mouth_path, i, "fatfs") != 0) {
-                if (vfs_mount(mouth_path, i, "cdfs") != 0) {
-                    continue;
+            if (vfs_mount(mouth_path, i, "cdfs") != 0) {
+                if (vfs_mount(mouth_path, i, "ntfs") != 0) {
+                    if (vfs_mount(mouth_path, i, "fatfs") != 0) {
+                        continue;
+                    }
                 }
             }
 
-            drive_letter++;
             partition_on_drive_number++;
 
         }
@@ -924,7 +929,7 @@ void draw_about_os_content(const window_t* win, int bx, int by, int bw, int bh) 
 
     draw_window_rect(win, 0, 0, win->width, win->height, 0xFF, 0xFF, 0xFF, 0xFF);
 
-    win_printf(win, 20, 20, 0x80, 0x00, 0x00, 0xFF, "OrangeOS Alpha 1.5 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
+    win_printf(win, 20, 20, 0x80, 0x00, 0x00, 0xFF, "OrangeOS Alpha 1.6 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
     draw_window_text(win, "Copyright(C) Alexander Volokhov, 2023-2026", 20, 35, 0x00, 0x00, 0x00, 0xFF);
 
     draw_window_button(win, 0, 0, &btn_ok);
@@ -2066,6 +2071,7 @@ void KiInitializeKernel() {
     vfs_init();
     fatfs_register();
     cdfs_register();
+    ntfs_register();
     
     status = find_boot_partition(boot_info);
 
