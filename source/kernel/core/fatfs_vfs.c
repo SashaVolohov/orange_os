@@ -1,5 +1,6 @@
 #include "core.h"
 #include "ff.h"
+#include "disk.h"
 
 typedef struct {
     FATFS fs;
@@ -23,10 +24,23 @@ static void build_fat_path(BYTE pdrv, const char* rel_path, char* out, size_t ma
 static int64_t fat_read(vfs_file_t* file, void* buf, size_t size) {
     if (file->flags & VFS_O_DIRECTORY) return -1;
     FIL* fp = (FIL*)file->private_data;
-    UINT br = 0;
-    if (f_read(fp, buf, (UINT)size, &br) != FR_OK) return -1;
+    
+    uint8_t* dst = (uint8_t*)buf;
+    size_t total_read = 0;
+    const size_t CHUNK_SIZE = 65536;
+
+    while (total_read < size) {
+        UINT to_read = (size - total_read > CHUNK_SIZE) ? CHUNK_SIZE : (UINT)(size - total_read);
+        UINT br = 0;
+        if (f_read(fp, dst + total_read, to_read, &br) != FR_OK) {
+            return -1;
+        }
+        total_read += br;
+        if (br < to_read) break;
+    }
+
     file->pos = f_tell(fp);
-    return (int64_t)br;
+    return (int64_t)total_read;
 }
 
 static int64_t fat_write(vfs_file_t* file, const void* buf, size_t size) {
@@ -112,12 +126,50 @@ static file_ops_t fatfs_file_ops = {
     .fstat = fat_fstat
 };
 
+static int is_valid_fat_vbr(const uint8_t* vbr) {
+    if (vbr[510] != 0x55 || vbr[511] != 0xAA) return 0;
+    if (vbr[0] != 0xEB && vbr[0] != 0xE9) return 0;
+
+    uint16_t bytes_per_sec = *(const uint16_t*)(vbr + 0x0B);
+    if (bytes_per_sec != 512) return 0;
+
+    uint8_t sec_per_clus = vbr[0x0D];
+    if (sec_per_clus == 0 || (sec_per_clus & (sec_per_clus - 1)) != 0) return 0;
+
+    uint8_t num_fats = vbr[0x10];
+    if (num_fats == 0 || num_fats > 2) return 0;
+
+    int is_fat12_16 = (memcmp(vbr + 0x36, "FAT12   ", 8) == 0) ||
+                      (memcmp(vbr + 0x36, "FAT16   ", 8) == 0);
+    int is_fat32    = (memcmp(vbr + 0x52, "FAT32   ", 8) == 0);
+
+    return (is_fat12_16 || is_fat32);
+}
+
 static int fat_mount(int partition_id, vfs_mount_t** out_mnt) {
+    Partition* part = get_partition(partition_id);
+    if (!part) return -1;
+
+    Drive* disk = get_disk(part->drive_index);
+    if (!disk || disk->atapi != 0) return -1;
+
+    uint8_t* vbr = (uint8_t*)kmalloc(4096);
+    if (!vbr) return -1;
+
+    if (sys_disk_read(part->drive_index, part->start_lba, 1, (uint64_t)vbr) != 0) {
+        kfree(vbr);
+        return -1;
+    }
+
+    int valid = is_valid_fat_vbr(vbr);
+    kfree(vbr);
+    if (!valid) return -1;
+
     fatfs_priv_t* priv = (fatfs_priv_t*)kmalloc(sizeof(fatfs_priv_t) + 2048);
     if (!priv) return -1;
     priv->pdrv = (BYTE)partition_id;
 
-    char drv_str[1024];
+    char drv_str[16];
     build_fat_path(priv->pdrv, "", drv_str, sizeof(drv_str));
 
     if (f_mount(&priv->fs, drv_str, 1) != FR_OK) {
@@ -157,7 +209,7 @@ static int fat_open(vfs_mount_t* mnt, const char* rel_path, uint32_t flags, vfs_
         }
         vfile->private_data = dp;
     } else {
-        FIL* fp = (FIL*)kmalloc(sizeof(FIL));
+        FIL* fp = (FIL*)kmalloc(sizeof(FIL) + 512);
         if (!fp) { kfree(vfile); return -1; }
 
         BYTE mode = 0;

@@ -83,7 +83,6 @@ read_atapi_sector: ; Input: RDI = buffer, RSI = LBA, RDX = count of sectors, RCX
     mov r13, rdx
 
     xor rbx, rbx
-    mov [current_progress], rbx
 
     sub rsp, 16
     
@@ -127,7 +126,6 @@ read_atapi_sector: ; Input: RDI = buffer, RSI = LBA, RDX = count of sectors, RCX
     rep insw
 
     mov r12, rdi
-    add [current_progress], 1
 
     dec r13
     jmp .next_sector

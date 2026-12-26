@@ -22,6 +22,8 @@
 #include "fatfs_vfs.h"
 #include "console_vfs.h"
 #include "ntfs.h"
+#include "symbols.h"
+#include "registry.h"
 
 #include "Am79C973.h"
 
@@ -666,6 +668,43 @@ char *strchr(const char *s, int c) {
     return (char *)s;
 }
 
+static inline int is_valid_kernel_ptr(uint64_t addr) {
+    return (addr >= 0xFFFF800000000000ULL) && ((addr & 0x7) == 0);
+}
+
+void bsod_print_stack() {
+    uint64_t rbp = rbp_bsod;
+    int y = 185;
+    char buf[128];
+
+    kprintf(0, y, 0xFF, 0xFF, 0xFF, 0xFF, "Call Stack:");
+    y += 14;
+
+    for (int frame = 0; frame < 12; frame++) {
+        if (!is_valid_kernel_ptr(rbp)) break;
+
+        uint64_t* frame_ptr = (uint64_t*)rbp;
+        uint64_t next_rbp = frame_ptr[0];
+        uint64_t ret_rip  = frame_ptr[1];
+
+        if (ret_rip == 0) break;
+
+        uint64_t offset = 0;
+        const char* sym_name = resolve_symbol(ret_rip, &offset);
+
+        if (sym_name) {
+            ksnprintf(buf, sizeof(buf), "  %d: 0x%llX (%s + 0x%llX)", frame, ret_rip, sym_name, offset);
+        } else {
+            ksnprintf(buf, sizeof(buf), "  %d: 0x%llX", frame, ret_rip);
+        }
+        kprintf(0, y, 0xFF, 0xFF, 0xFF, 0xFF, "%s", buf);
+        y += 15;
+
+        if (next_rbp <= rbp) break;
+        rbp = next_rbp;
+    }
+}
+
 int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args) {
     size_t pos = 0;
 
@@ -704,10 +743,13 @@ int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args) {
                 }
             }
 
-            int is_long_long = 0;
+            int is_64bit = 0;
             if (fmt[0] == 'l' && fmt[1] == 'l') {
-                is_long_long = 1;
+                is_64bit = 1;
                 fmt += 2;
+            } else if (fmt[0] == 'l') {
+                is_64bit = 1;
+                fmt += 1;
             }
 
             char temp_buf[256];
@@ -732,13 +774,18 @@ int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args) {
                     break;
                 }
                 case 'd': {
-                    int d = va_arg(args, int);
-                    int_to_str(d, temp_buf, 10, 1, 0);
+                    if (is_64bit) {
+                        long long lld = va_arg(args, long long);
+                        int_to_str(lld, temp_buf, 10, 1, 0);
+                    } else {
+                        int d = va_arg(args, int);
+                        int_to_str(d, temp_buf, 10, 1, 0);
+                    }
                     while (temp_buf[len]) len++;
                     break;
                 }
                 case 'u': {
-                    if (is_long_long) {
+                    if (is_64bit) {
                         unsigned long long llu = va_arg(args, unsigned long long);
                         int_to_str(llu, temp_buf, 10, 0, 0);
                     } else {
@@ -748,9 +795,16 @@ int kvsnprintf(char *buffer, size_t size, const char *fmt, va_list args) {
                     while (temp_buf[len]) len++;
                     break;
                 }
-                case 'x': {
-                    unsigned int val_x = va_arg(args, unsigned int);
-                    int_to_str(val_x, temp_buf, 16, 0, 0);
+                case 'x':
+                case 'X': {
+                    int uppercase = (*fmt == 'X') ? 1 : 0;
+                    if (is_64bit) {
+                        unsigned long long llx = va_arg(args, unsigned long long);
+                        int_to_str(llx, temp_buf, 16, 0, uppercase);
+                    } else {
+                        unsigned int val_x = va_arg(args, unsigned int);
+                        int_to_str(val_x, temp_buf, 16, 0, uppercase);
+                    }
                     while (temp_buf[len]) len++;
                     break;
                 }
@@ -929,7 +983,17 @@ void draw_about_os_content(const window_t* win, int bx, int by, int bw, int bh) 
 
     draw_window_rect(win, 0, 0, win->width, win->height, 0xFF, 0xFF, 0xFF, 0xFF);
 
-    win_printf(win, 20, 20, 0x80, 0x00, 0x00, 0xFF, "OrangeOS Alpha 1.6 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
+    reg_key_t* read_key = NULL;
+    if (reg_open_key(HKEY_LOCAL_MACHINE, "hardware\\description\\system", &read_key) == REG_SUCCESS) {
+        char buf[64];
+        uint32_t size = sizeof(buf);
+        reg_type_t type;
+
+        if (reg_query_value(read_key, "SystemVersion", &type, buf, &size) == REG_SUCCESS) {
+            win_printf(win, 20, 20, 0x80, 0x00, 0x00, 0xFF, "%s (Build %d, %s)", buf, ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
+        }
+    }
+
     draw_window_text(win, "Copyright(C) Alexander Volokhov, 2023-2026", 20, 35, 0x00, 0x00, 0x00, 0xFF);
 
     draw_window_button(win, 0, 0, &btn_ok);
@@ -1109,7 +1173,16 @@ void init_logical_processors() {
 }
 
 void LoadBackground() {
-    const char* background_file_name = "/BACK_S.BMP";
+
+    char background_file_name[128];
+    reg_get_string(
+        HKEY_CURRENT_USER,
+        "Control Panel\\Desktop",
+        "Wallpaper",
+        background_file_name,
+        sizeof(background_file_name),
+        "/BACK_S.BMP"
+    );
 
     void* tmp_buf = NULL;
 
@@ -1349,7 +1422,17 @@ void acpi_os_shutdown()
         dhcp_release_and_stop(&g_am79c973_netif);
     }
 
+    reg_system_save_all();
+
     disk_sync(-1);
+
+    uint8_t slp_a = 0, slp_b = 0;
+    ACPI_STATUS st = AcpiGetSleepTypeData(5, &slp_a, &slp_b);
+
+    kprintf(15, 30, 0xFF, 0xFF, 0xFF, 0xFF, "ST Status: %d", st);
+    kprintf(15, 45, 0xFF, 0xFF, 0xFF, 0xFF, "It is now safe to turn off your computer");
+    flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
+    Hold();
 
     int64_t acpi_status = AcpiEnterSleepStatePrep(ACPI_STATE_S5);
     if(acpi_status != 0) {
@@ -1420,7 +1503,18 @@ void process_init_stdio(pcb_t* proc, vfs_file_t* console_file) {
     console_file->ref_count += 3;
 }
 
+uint8_t is_user_buffer_valid(const void* ptr, size_t size) {
+    uint64_t start = (uint64_t)ptr;
+    if (start == 0) return 0;
+    if (start > USER_SPACE_MAX) return 0;
+    if (size > USER_SPACE_MAX - start + 1) return 0;
+    return 1;
+}
+
 int64_t CreateProcess(void (*entry_point)(void), const char* name) {
+
+    asm volatile("cli");
+
     pcb_t* pcb = NULL;
     uint32_t slot_index = 0;
 
@@ -1435,6 +1529,7 @@ int64_t CreateProcess(void (*entry_point)(void), const char* name) {
     }
 
     if (!pcb) {
+        asm volatile("sti");
         return -1;
     }
 
@@ -1476,6 +1571,7 @@ int64_t CreateProcess(void (*entry_point)(void), const char* name) {
             unmap_page(vaddr);
             if (paddr) free_page(paddr);
         }
+        asm volatile("sti");
         return -1;
     }
 
@@ -1496,6 +1592,7 @@ int64_t CreateProcess(void (*entry_point)(void), const char* name) {
             if (paddr) free_page(paddr);
         }
         free_page(pcb->PCB_fpu_state);
+        asm volatile("sti");
         return -1;
     }
 
@@ -1512,6 +1609,8 @@ int64_t CreateProcess(void (*entry_point)(void), const char* name) {
             if (paddr) free_page(paddr);
         }
         free_page(pcb->PCB_fpu_state);
+        asm volatile("sti");
+        return -1;
     }
 
     pcb->cwd[0] = '/';
@@ -1542,6 +1641,9 @@ int64_t CreateProcess(void (*entry_point)(void), const char* name) {
     pcb->rsp = (uint64_t)stack_top;
 
     total_processes++;
+
+    asm volatile("sti");
+
     return (int64_t)slot_index;
 }
 
@@ -1550,6 +1652,8 @@ int64_t CreateUserProcess(uint8_t* elf_buffer, const char* name) {
     if (*(uint32_t*)elf_header->e_ident != 0x464C457F) {
         return -1;
     }
+
+    asm volatile("cli");
 
     pcb_t* pcb = NULL;
     uint32_t slot_index = 0;
@@ -1616,10 +1720,13 @@ int64_t CreateUserProcess(uint8_t* elf_buffer, const char* name) {
         map_page(kstack_base + (p * 4096), (uint64_t)phys_page, 0b011);
     }
 
+
     uint64_t* raw_pcb = (uint64_t*)pcb;
     for (size_t i = 0; i < sizeof(pcb_t) / 8; i++) {
         raw_pcb[i] = 0;
     }
+
+    (void)name;
 
     pcb->name   = name ? name : "UserProcess";
     pcb->pid    = slot_index;
@@ -1676,6 +1783,9 @@ int64_t CreateUserProcess(uint8_t* elf_buffer, const char* name) {
     pcb->rsp = (uint64_t)stack_top;
 
     total_processes++;
+
+    asm volatile("sti");
+
     return (int64_t)slot_index;
 }
 
@@ -2086,6 +2196,21 @@ void KiInitializeKernel() {
     asm volatile("cli");
     mouse_init();
     asm volatile("sti");
+
+    draw_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x00, 0x00, 0xFF);
+    kprintf(275, 550, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS is loading: CONFIG/SYSTEM...");
+    flip_buffers(fb_front_buffer, fb_back_buffer, SCREEN_WIDTH , SCREEN_HEIGHT);
+
+    reg_system_init(NULL);
+
+    reg_key_t* hw_key = NULL;
+    if (reg_create_key(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System", &hw_key) == REG_SUCCESS) {
+        uint64_t ram_bytes = (uint64_t)mb_memory * 1024ULL * 1024ULL;
+        const char* os_ver = ORANGE_OS_VERSION;
+
+        reg_set_value(hw_key, "PhysicalMemoryBytes", REG_QWORD, &ram_bytes, sizeof(ram_bytes));
+        reg_set_value(hw_key, "SystemVersion", REG_SZ, os_ver, 30);
+    }
 
     draw_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x00, 0x00, 0xFF);
     kprintf(300, 550, 0xFF, 0xFF, 0xFF, 0xFF, "OrangeOS is loading: BACK_S.BMP...");

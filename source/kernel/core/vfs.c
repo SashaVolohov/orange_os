@@ -410,7 +410,7 @@ int64_t vfs_read_entire_file(const char* path, void** out_buf, size_t* out_size)
         return -1;
     }
 
-    void* buf = kmalloc(st.size);
+    void* buf = kmalloc(st.size + 4096);
     if (!buf) return -1;
 
     vfs_file_t* f = vfs_open(path, VFS_O_RDONLY);

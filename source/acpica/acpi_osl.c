@@ -271,10 +271,78 @@ void AcpiOsWaitEventsComplete(void) {
     // Тут чё-то будет потом
 }
 
-ACPI_STATUS AcpiOsReadPciConfiguration(ACPI_PCI_ID *PciId, UINT32 Register, UINT64 *Value, UINT32 Width) {
-    *Value = 0; return AE_OK;
+static inline uint32_t pci_config_addr(ACPI_PCI_ID *PciId, UINT32 Register) {
+    return (1U << 31)
+         | ((uint32_t)(PciId->Bus & 0xFF) << 16)
+         | ((uint32_t)(PciId->Device & 0x1F) << 11)
+         | ((uint32_t)(PciId->Function & 0x07) << 8)
+         | (Register & 0xFC);
 }
+
+ACPI_STATUS AcpiOsReadPciConfiguration(ACPI_PCI_ID *PciId, UINT32 Register, UINT64 *Value, UINT32 Width) {
+    if (!PciId || !Value) return AE_BAD_PARAMETER;
+
+    uint32_t addr = pci_config_addr(PciId, Register);
+    uint32_t offset = Register & 0x03;
+
+    outl(0xCF8, addr);
+    uint32_t data = inl(0xCFC);
+
+    switch (Width) {
+        case 8:
+            *Value = (data >> (offset * 8)) & 0xFF;
+            break;
+        case 16:
+            *Value = (data >> (offset * 8)) & 0xFFFF;
+            break;
+        case 32:
+            *Value = data;
+            break;
+        case 64:
+            outl(0xCF8, addr + 4);
+            *Value = ((uint64_t)inl(0xCFC) << 32) | data;
+            break;
+        default:
+            return AE_BAD_PARAMETER;
+    }
+    return AE_OK;
+}
+
 ACPI_STATUS AcpiOsWritePciConfiguration(ACPI_PCI_ID *PciId, UINT32 Register, UINT64 Value, UINT32 Width) {
+    if (!PciId) return AE_BAD_PARAMETER;
+
+    uint32_t addr = pci_config_addr(PciId, Register);
+    uint32_t offset = Register & 0x03;
+
+    if (Width == 32) {
+        outl(0xCF8, addr);
+        outl(0xCFC, (uint32_t)Value);
+        return AE_OK;
+    }
+
+    if (Width == 64) {
+        outl(0xCF8, addr);
+        outl(0xCFC, (uint32_t)(Value & 0xFFFFFFFF));
+        outl(0xCF8, addr + 4);
+        outl(0xCFC, (uint32_t)(Value >> 32));
+        return AE_OK;
+    }
+
+    outl(0xCF8, addr);
+    uint32_t data = inl(0xCFC);
+
+    if (Width == 8) {
+        uint32_t mask = 0xFFU << (offset * 8);
+        data = (data & ~mask) | (((uint32_t)Value & 0xFFU) << (offset * 8));
+    } else if (Width == 16) {
+        uint32_t mask = 0xFFFFU << (offset * 8);
+        data = (data & ~mask) | (((uint32_t)Value & 0xFFFFU) << (offset * 8));
+    } else {
+        return AE_BAD_PARAMETER;
+    }
+
+    outl(0xCF8, addr);
+    outl(0xCFC, data);
     return AE_OK;
 }
 

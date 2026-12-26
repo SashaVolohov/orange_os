@@ -5,6 +5,7 @@
 #include "explorer.h"
 #include "terminal.h"
 #include "browser.h"
+#include "regedit.h"
 
 extern int is_start_pressed;
 extern int is_start_menu_open;
@@ -27,7 +28,7 @@ void handle_mouse_click(int mx, int my, int is_left_button_pressed) {
     if(os_state == 1) {
 
         int menu_w = 160;
-        int menu_h = 340;
+        int menu_h = 370;
         int menu_x = 5;
         int menu_y = TASKBAR_Y - menu_h;
 
@@ -49,7 +50,7 @@ void handle_mouse_click(int mx, int my, int is_left_button_pressed) {
                 int relative_y = my - (menu_y + 4);
                 int item_index = relative_y / 36;
 
-                if (item_index >= 0 && item_index < 9) {
+                if (item_index >= 0 && item_index < 10) {
                     active_menu_item = item_index;
 
                     if (is_left_button_pressed) {
@@ -68,10 +69,12 @@ void handle_mouse_click(int mx, int my, int is_left_button_pressed) {
                         } else if(active_menu_item == 5) {
                             open_terminal_app();
                         } else if(active_menu_item == 6) {
+                            open_regedit();
+                        } else if(active_menu_item == 7) {
                             openSettings();
-                        } else if (active_menu_item == 7) {
-                            openAbout();
                         } else if (active_menu_item == 8) {
+                            openAbout();
+                        } else if (active_menu_item == 9) {
                             acpi_os_shutdown();
                         }
                     }

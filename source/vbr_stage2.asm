@@ -99,6 +99,7 @@ vbr_stage2:
     jb .load_file_loop
 
     mov dl, [boot_drive]
+    mov dh, 2
 
     jmp 0x0000:0x8000
 

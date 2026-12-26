@@ -43,6 +43,8 @@ DSTATUS disk_initialize(BYTE pdrv) {
     return disk_status(pdrv);
 }
 
+static uint8_t aligned_sector_buf[512] __attribute__((aligned(512)));
+
 /*-----------------------------------------------------------------------*/
 /* Read Sector(s)                                                        */
 /*-----------------------------------------------------------------------*/
@@ -51,9 +53,37 @@ DRESULT disk_read(BYTE pdrv, BYTE* buff, LBA_t sector, UINT count) {
     Partition* part = get_partition(pdrv);
     if (!part || (sector + count) > part->sector_count) return RES_PARERR;
 
-    if (sys_disk_read(part->drive_index, part->start_lba + sector, count, (uint64_t)buff) != 0) {
-        return RES_ERROR;
+    uint8_t* dst = buff;
+    LBA_t cur_lba = part->start_lba + sector;
+    UINT remaining = count;
+
+    while (remaining > 0) {
+        uintptr_t offset_in_page = (uintptr_t)dst & 0xFFF;
+        size_t bytes_to_page_end = 4096 - offset_in_page;
+        UINT sectors_to_page_end = (UINT)(bytes_to_page_end / 512);
+
+        if ((offset_in_page % 512) != 0 || sectors_to_page_end == 0) {
+            if (sys_disk_read(part->drive_index, cur_lba, 1, (uint64_t)aligned_sector_buf) != 0) {
+                return RES_ERROR;
+            }
+            for (size_t i = 0; i < 512; i++) dst[i] = aligned_sector_buf[i];
+
+            dst += 512;
+            cur_lba += 1;
+            remaining -= 1;
+        } else {
+            UINT step = (remaining < sectors_to_page_end) ? remaining : sectors_to_page_end;
+
+            if (sys_disk_read(part->drive_index, cur_lba, step, (uint64_t)dst) != 0) {
+                return RES_ERROR;
+            }
+
+            dst += (size_t)step * 512;
+            cur_lba += step;
+            remaining -= step;
+        }
     }
+
     return RES_OK;
 }
 

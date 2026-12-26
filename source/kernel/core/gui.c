@@ -331,7 +331,7 @@ void draw_start_menu() {
     if (!is_start_menu_open) return;
 
     int menu_w = 160;
-    int menu_h = 340;
+    int menu_h = 370;
     int menu_x = 5;
     int menu_y = TASKBAR_Y - menu_h;
 
@@ -344,9 +344,9 @@ void draw_start_menu() {
 
     draw_rect(menu_x + 2, menu_y + 2, 20, menu_h - 4, 0x00, 0x00, 0x80, 0x64); 
 
-    const char* menu_items[] = { "File Manager", "Browser", "Calculator", "Notepad", "Device Manager", "Terminal", "Settings", "About OS", "Shut Down" };
+    const char* menu_items[] = { "File Manager", "Browser", "Calculator", "Notepad", "Device Manager", "Terminal", "Registry Editor", "Settings", "About OS", "Shut Down" };
     (void)menu_items;
-    int item_count = 9;
+    int item_count = 10;
     int item_start_x = menu_x + 26;
 
     for (int i = 0; i < item_count; i++) {

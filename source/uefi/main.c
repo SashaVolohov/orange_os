@@ -915,7 +915,7 @@ void uefi_tasking_init(
     unsigned long long kheap_first_page_phys,
     tasking_state_t *out_tasking
 ) {
-    unsigned long long table_size = MAX_PROCESSES * sizeof(pcb_t); // 32 * 112 = 3584 байта
+    unsigned long long table_size = MAX_PROCESSES * sizeof(pcb_t);
 
     pcb_t *proc_table_virt = (pcb_t*)uefi_kmalloc(table_size, kheap_first_page_phys);
     pcb_t *proc_table_phys = (pcb_t*)(kheap_first_page_phys + 16ULL);
@@ -937,12 +937,12 @@ void uefi_tasking_init(
     unsigned long long virt_idle = TASK_STACK_LIMIT;
     unsigned long long last_idle_phys = 0;
     i = 0;
-    while (i != 4) {
+    while (i != 8) {
         unsigned long long phys = uefi_alloc_page(layout);
-        if (i == 3) {
+        if (i == 7) {
             last_idle_phys = phys;
         }
-        uefi_map_page(virt_idle, phys, 0x7 /* 111b */, layout);
+        uefi_map_page(virt_idle, phys, 0x3, layout);
         virt_idle += 4096ULL;
         i++;
     }
@@ -951,11 +951,11 @@ void uefi_tasking_init(
     unsigned long long offset_in_page = virt_top & 0xFFFULL;
     unsigned long long *stack_phys = (unsigned long long*)(last_idle_phys + offset_in_page);
 
-    *(stack_phys - 0) = 0x10;                          // SS
-    *(stack_phys - 1) = virt_top;                      // RSP
-    *(stack_phys - 2) = 0x200;                         // RFLAGS
-    *(stack_phys - 3) = 0x08;                          // CS
-    *(stack_phys - 4) = (unsigned long long)kernel_idle_task; // RIP
+    *(stack_phys - 0) = 0x10;
+    *(stack_phys - 1) = virt_top;
+    *(stack_phys - 2) = 0x200;
+    *(stack_phys - 3) = 0x08;
+    *(stack_phys - 4) = (unsigned long long)kernel_idle_task;
 
     unsigned int r = 0;
     while (r != 15) {
@@ -964,18 +964,17 @@ void uefi_tasking_init(
     }
 
     idle_pcb->rsp = virt_top - (19ULL * 8ULL);
-
     pcb_t *kern_pcb = proc_table_phys + 1;
     kern_pcb->pid    = 1;
     kern_pcb->state  = TASK_STATE_RUNNING;
     kern_pcb->cr3    = layout->pml4_addr;
     kern_pcb->rflags = 0x200;
 
-    unsigned long long virt_kern = TASK_STACK_LIMIT + (16ULL * 4096ULL);
+    unsigned long long virt_kern = TASK_STACK_LIMIT + (8ULL * 4096ULL);
     i = 0;
-    while (i != 4) {
+    while (i != 8) {
         unsigned long long phys = uefi_alloc_page(layout);
-        uefi_map_page(virt_kern, phys, 0x7, layout);
+        uefi_map_page(virt_kern, phys, 0x3, layout);
         virt_kern += 4096ULL;
         i++;
     }
@@ -1423,6 +1422,22 @@ int is_usb_device_path(efi_device_path_protocol_t *dp) {
     return 0;
 }
 
+int is_cdrom_device_path(efi_device_path_protocol_t *dp) {
+    if (dp == 0) {
+        return 0;
+    }
+    while (dp->type != 0x7F) {
+        if (dp->length < 4) {
+            break;
+        }
+        if (dp->type == 4 && dp->sub_type == 2) {
+            return 1;
+        }
+        dp = (efi_device_path_protocol_t*)((unsigned char*)dp + dp->length);
+    }
+    return 0;
+}
+
 void init_io_apic_irqs(unsigned long long ioapic_base) {
     if (ioapic_base == 0) {
         return;
@@ -1492,14 +1507,23 @@ unsigned int compute_uefi_boot_hash(
     }
 
     int is_usb = 0;
+    int is_cdrom = 0;
     efi_device_path_protocol_t *dp = 0;
     if (bs->handle_protocol(li->device_handle, &device_path_guid, (void**)&dp) == 0 && dp != 0) {
         is_usb = is_usb_device_path(dp);
+        is_cdrom = is_cdrom_device_path(dp);
+    }
+
+    efi_block_io_protocol_t *part_bio = 0;
+    if (bs->handle_protocol(li->device_handle, &block_io_guid, (void**)&part_bio) == 0 && part_bio != 0 && part_bio->media != 0) {
+        if (!is_cdrom && part_bio->media->removable_media && part_bio->media->block_size == 512) {
+            is_usb = 1;
+        }
     }
 
     unsigned int result_hash = 0;
 
-    if (is_usb) {
+    if (is_usb && !is_cdrom) {
         unsigned long long handle_count = 0;
         efi_handle_t *handles = 0;
         if (bs->locate_handle_buffer(2, &block_io_guid, 0, &handle_count, &handles) == 0 && handles != 0) {
@@ -1525,7 +1549,17 @@ unsigned int compute_uefi_boot_hash(
             }
             bs->free_pool(handles);
         }
-    } else {
+    } else if (!is_cdrom && part_bio != 0 && part_bio->media != 0 && part_bio->media->media_present && part_bio->media->block_size == 512) {
+        if (part_bio->read_blocks(part_bio, part_bio->media->media_id, 0, 512, sector_buf) == 0) {
+            if (*(sector_buf + 510) == 0x55 && *(sector_buf + 511) == 0xAA &&
+                (*(sector_buf + 0) == 0xEB || *(sector_buf + 0) == 0xE9)) {
+                result_hash = hash_fnv1a(sector_buf, 100);
+                *out_loading_drive = 0x80;
+                *out_bytes_per_sector = 512;
+            }
+        }
+    }
+    if (result_hash == 0) {
         unsigned long long handle_count = 0;
         efi_handle_t *handles = 0;
         if (bs->locate_handle_buffer(2, &block_io_guid, 0, &handle_count, &handles) == 0 && handles != 0) {

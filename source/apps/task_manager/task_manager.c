@@ -70,7 +70,7 @@ void draw_task_manager_content(const window_t* win, int bx, int by, int bw, int 
         const char* proc_name = task->name ? task->name : "Unknown";
 
         win_printf(win, 5, y_pos, text_color, text_color, text_color, 0xFF, 
-                   "%s, PID: %d", proc_name, task->pid);
+                   "%s, PID: %d, Stack: %p", proc_name, task->pid, task->rsp);
 
         drawn_rows++;
     }

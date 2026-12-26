@@ -2,6 +2,8 @@
 
 #define CORE_H
 
+#define ORANGE_OS_VERSION "OrangeOS Alpha 1.7"
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
@@ -9,9 +11,9 @@
 #include "vfs.h"
 #include "unicode.h"
 
-#define STACK_PAGES       4
+#define STACK_PAGES       7
 #define STACK_SIZE        (STACK_PAGES * 4096)
-#define SLOT_WINDOW_SHIFT 14
+#define SLOT_WINDOW_SHIFT 15
 
 #define PAGE_PRESENT   (1ULL << 0)
 #define PAGE_WRITABLE  (1ULL << 1)
@@ -20,6 +22,8 @@
 #define PAGE_PCD       (1ULL << 4)
 #define PAGE_NX        (1ULL << 63)
 
+#define USER_SPACE_MAX 0x00007FFFFFFFFFFFULL
+
 extern void cpu_get_cpuid(uint32_t code, uint32_t regs[4]);
 extern void print_text(const char *str, int x, int y, unsigned char r, unsigned char g, unsigned char b, unsigned char alpha);
 extern void t_print(const char* text, uint8_t x, uint8_t y, uint8_t color);
@@ -27,6 +31,8 @@ extern void update_status_bar(const char* status_text);
 extern void clear_setup_screen();
 extern uint64_t getch();
 extern void sleep_ms(int milliseconds);
+
+extern char *strcat (char *DstString, const char *SrcString);
 
 typedef void (*task_callback_t)(void* data);
 typedef struct {
@@ -323,6 +329,7 @@ extern ACPI_STATUS AcpiInitializeObjects (uint32_t Flags);
 extern ACPI_STATUS AcpiEnterSleepStatePrep(uint8_t sleep_state);
 extern ACPI_STATUS AcpiDisableAllGpes(void);
 extern ACPI_STATUS AcpiEnterSleepState(uint8_t sleep_state);
+extern ACPI_STATUS AcpiGetSleepTypeData(uint8_t SleepState, uint8_t *SleepTypeA, uint8_t *SleepTypeB);
 
 #define MAX_PROCESSES 32
 
@@ -353,10 +360,22 @@ typedef struct {
     uint64_t    ticks;
 } __attribute__((packed)) pcb_t;
 
+typedef struct __attribute__((packed)) {
+    uint64_t r15, r14, r13, r12, r11, r10, r9, r8;
+    uint64_t rbp, rdi, rsi, rdx, rcx, rbx, rax;
+    uint64_t vector, error_code;
+    uint64_t rip, cs, rflags, rsp, ss;
+} interrupt_frame_t;
+
+extern char *strcpy(char *DstString, const char *SrcString);
+
+extern uint64_t rbp_bsod;
+
 extern pcb_t* process_table_ptr;
 extern uint32_t current_task_index;
 
 pcb_t* get_current_process();
+int64_t CreateUserProcess(uint8_t* elf_buffer, const char* name);
 
 _Static_assert(sizeof(pcb_t) == 112, "PCB size mismatch! Must be 112 bytes.");
 

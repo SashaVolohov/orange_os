@@ -5,7 +5,7 @@ INCLUDES="-I./kernel/include -I./apps/include -I./lwip/src/include -I./BearSSL/i
 
 BASE_CFLAGS="-c -m64 -ffreestanding -Wall -Wextra -Werror -mno-red-zone -fno-pic -fno-stack-protector -fno-pie -O2"
 BASE_CFLAGS="$BASE_CFLAGS -D_KERNEL -mcmodel=kernel -fno-builtin -fno-common -fno-asynchronous-unwind-tables -fno-strict-aliasing -nostdlib"
-BASE_CFLAGS="$BASE_CFLAGS -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -D_OSI_MONOLITHIC"
+BASE_CFLAGS="$BASE_CFLAGS -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -D_OSI_MONOLITHIC -fno-omit-frame-pointer"
 
 KERNEL_CFLAGS="$BASE_CFLAGS -mno-mmx -mno-sse -mpreferred-stack-boundary=4"
 

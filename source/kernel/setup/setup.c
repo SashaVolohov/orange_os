@@ -74,6 +74,8 @@ void draw_error_ata_window(const window_t* win, int bx, int by, int bw, int bh) 
     (void)bw;
     (void)bh;
 
+    draw_window_rect(win, 0, 0, win->width, win->height, 0xFF, 0xFF, 0xFF, 0xFF);
+
     win_printf(win, 5, 5, 0x00, 0x00, 0x00, 0xFF, "The drive controller returned an error during a read/write attempt.\nThe installation program cannot proceed.");
 
     draw_button(0, 0, &btn_error_ata_ok);
@@ -938,6 +940,8 @@ void draw_error_drive_window(const window_t* win, int bx, int by, int bw, int bh
     (void)bw;
     (void)bh;
 
+    draw_window_rect(win, 0, 0, win->width, win->height, 0xFF, 0xFF, 0xFF, 0xFF);
+
     win_printf(win, 5, 5, 0x00, 0x00, 0x00, 0xFF, "No disks were detected on this device.\nThe installation program cannot proceed.");
 
     draw_window_button(win, 0, 0, &btn_error_drive_ok);
@@ -958,6 +962,8 @@ void draw_setup_welcome_window(const window_t* win, int bx, int by, int bw, int 
     (void)by;
     (void)bw;
     (void)bh;
+
+    draw_window_rect(win, 0, 0, win->width, win->height, 0xFF, 0xFF, 0xFF, 0xFF);
 
     win_printf(win, 5, 5, 0x00, 0x00, 0x00, 0xFF, "Welcome to Setup.\n\nThis portion of the Setup prepares OrangeOS to run on your computer.\n\nTo set up OrangeOS now, press Next");
     draw_window_button(win, 0, 0, &btn_setup_welcome_next);
@@ -1145,6 +1151,8 @@ void draw_license_window(const window_t* win, int bx, int by, int bw, int bh) {
     (void)bw;
     (void)bh;
 
+    draw_window_rect(win, 0, 0, win->width, win->height, 0xFF, 0xFF, 0xFF, 0xFF);
+
     win_printf(win, 5, 5, 0x00, 0x00, 0x00, 0xFF, "Copyright(C) Alexander Volokhov, 2023-2026."
         "\n\n"
         "Permission is hereby granted, free of charge, to any person obtaining\n"
@@ -1194,12 +1202,27 @@ void showLicenseWindow() {
     createWindow(150, 150, 600, 350, "OrangeOS Setup", draw_license_window, mouse_license_window);
 }
 
+__attribute__((noinline)) void crash_level_3(void) {
+    volatile int* bad_ptr = (volatile int*)0xFFFFFFFFFFFFFFFF;
+    *bad_ptr = 42;
+}
+
+__attribute__((noinline)) void crash_level_2(void) {
+    crash_level_3();
+}
+
+__attribute__((noinline)) void crash_level_1(void) {
+    crash_level_2();
+}
+
 void showPartitions() {
 
+    crash_level_1();
+
     if(radios_partitions == 0) {
-
-        radios_partitions = (radiobutton_t*)kmalloc(9 * sizeof(radiobutton_t));
-
+        size_t alloc_size = 9 * sizeof(radiobutton_t);
+        radios_partitions = (radiobutton_t*)kmalloc(alloc_size);
+        memset(radios_partitions, 0, alloc_size);
     }
 
     for (int i = 0; i < partitions_count; i++) {
@@ -1238,7 +1261,7 @@ void mouse_setup_welcome_window(const window_t* win, int click_x, int click_y, i
 void KeSetupGraphic() {
 
     for(int i = 0; i < get_drives_count(); i++) {
-        if(get_disk(i)->atapi == 0) {
+        if(get_disk(i)->atapi == 0 && get_disk(i)->type != 3) {
             setup_drive_id = i;
             break;
         }

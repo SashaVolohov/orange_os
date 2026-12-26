@@ -3,6 +3,7 @@
 
 #include "Am79C973.h"
 #include "version.h"
+#include "registry.h"
 
 #include <string.h>
 
@@ -715,7 +716,16 @@ void open_terminal_app() {
     term_input_len = 0;
     term_input[0] = '\0';
 
-    term_printf("OrangeOS Version Alpha 1.6 (Build %d, %s)", ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
+    reg_key_t* read_key = NULL;
+    if (reg_open_key(HKEY_LOCAL_MACHINE, "hardware\\description\\system", &read_key) == REG_SUCCESS) {
+        char buf[64];
+        uint32_t size = sizeof(buf);
+        reg_type_t type;
+
+        if (reg_query_value(read_key, "SystemVersion", &type, buf, &size) == REG_SUCCESS) {
+            term_printf("%s (Build %d, %s)", buf, ORANGEOS_BUILD, ORANGEOS_BUILD_DATE);
+        }
+    }
 
     char equipment_info[100];
     ksnprintf(equipment_info, 100, "%d System Processors [%d MB Memory] MultiProcessor Kernel", boot_info->cpu_count, mb_memory);

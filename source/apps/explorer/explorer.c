@@ -170,6 +170,21 @@ static void explorer_on_draw(const struct window* win, int body_x, int body_y, i
     win_printf(win, 8, sb_y + 4, 40, 40, 40, 255, "%s", g_exp->status_text);
 }
 
+static uint8_t has_elf_extension(const char* filename) {
+    if (!filename) return 0;
+    
+    size_t len = 0;
+    while (filename[len] != '\0') len++;
+    
+    if (len < 4) return 0;
+    
+    const char* ext = filename + len - 4;
+    return (ext[0] == '.') &&
+           (ext[1] == 'e' || ext[1] == 'E') &&
+           (ext[2] == 'l' || ext[2] == 'L') &&
+           (ext[3] == 'f' || ext[3] == 'F');
+}
+
 static void explorer_on_mouse(const struct window* win, int click_x, int click_y, int is_left_pressed) {
     if (!g_exp) return;
 
@@ -208,13 +223,31 @@ static void explorer_on_mouse(const struct window* win, int click_x, int click_y
                 if (item->type == VFS_TYPE_DIR) {
                     explorer_load_dir(g_exp, item->name);
                 } else {
-                    ksprintf(g_exp->status_text, "File: %s (%llu bytes)", item->name, item->size);
-
                     char full_file_path[1024];
                     vfs_normalize_path(g_exp->current_path, item->name, full_file_path, sizeof(full_file_path));
-                    open_notepad(full_file_path);
 
-                    // Здесь можно добавить вызов текстового просмотрщика или запуск .ELF!
+                    if (has_elf_extension(item->name)) {
+                        void* elf_buf = NULL;
+                        size_t elf_size = 0;
+
+                        int read_bytes = vfs_read_entire_file(full_file_path, &elf_buf, &elf_size);
+                        if (read_bytes > 0 && elf_buf != NULL) {
+                            int64_t pid = CreateUserProcess((uint8_t*)elf_buf, item->name);
+                            
+                            kfree(elf_buf);
+
+                            if (pid >= 0) {
+                                ksprintf(g_exp->status_text, "Started: %s (PID %lld)", item->name, pid);
+                            } else {
+                                ksprintf(g_exp->status_text, "Failed to start: %s (err %lld)", item->name, pid);
+                            }
+                        } else {
+                            ksprintf(g_exp->status_text, "Read error: %s", item->name);
+                        }
+                    } else {
+                        ksprintf(g_exp->status_text, "File: %s (%llu bytes)", item->name, item->size);
+                        open_notepad(full_file_path);
+                    }
                 }
             } else {
                 g_exp->selected_idx = idx;

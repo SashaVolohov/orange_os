@@ -4,6 +4,7 @@ SLAVE_PIC_CMD   equ 0xA0
 SLAVE_PIC_DATA  equ 0xA1
 
 extrn flip_buffers
+extrn bsod_print_stack
 
 use64
 
@@ -16,6 +17,8 @@ public KeBugACPIError
 public KeBugInaccesibleBootDevice
 public KeBugCriticalProcessDied
 public KeBugUnmountableBootVolume
+
+public rbp_bsod
 
 align 16
 idt_pointer:
@@ -61,10 +64,6 @@ pushfq
 pop rax
 
 mov [rflags_bsod], rax
-
-mov ecx, 0C0000080h
-rdmsr
-mov [efer_bsod], eax
 
 ret
 
@@ -209,6 +208,21 @@ mov [interrupt_number], 6
 
 call clear_screen
 
+mov r15, [rsp+0]
+mov r14, bsod_06_text
+mov r13, 90
+call format_string_with_64_int
+
+mov r15, [rsp+8]
+mov r14, bsod_06_text
+mov r13, 70
+call format_string_with_64_int
+
+mov r15, [rsp+24]
+mov r14, bsod_06_text
+mov r13, 50
+call format_string_with_64_int
+
 mov r13, bsod_06_text
 mov r15d, 0
 mov r14d, 0
@@ -331,7 +345,23 @@ call save_reg
 
 mov [interrupt_number], 12
 
+mov rax, [rsp + 0]
+mov [general_code], rax
+
+mov rax, [rsp + 8]
+mov [general_rip], rax
+
 call clear_screen
+
+mov r15, [general_rip]
+mov r14, bsod_0C_text
+mov r13, 71
+call format_string_with_64_int
+
+mov r15, [general_code]
+mov r14, bsod_0C_text
+mov r13, 51
+call format_string_with_64_int
 
 mov r13, bsod_0C_text
 mov r15d, 0
@@ -776,13 +806,6 @@ jmp draw_dump
 
 draw_dump:
 
-mov r15d, [efer_bsod]
-mov r14, bsod_efer
-mov r13, 6
-mov r12d, 0
-mov r11d, 24
-;call print_format_string_with_32_int
-
 mov r15, [rax_bsod]
 mov r14, bsod_rax
 mov r13, 5
@@ -913,6 +936,9 @@ mov r15d, 0
 mov r14d, 158
 call draw_text
 
+and rsp, -16
+call bsod_print_stack 
+
 mov rdi, 0
 mov rsi, 0
 mov rdi, [lfb_mouse_addr]
@@ -932,13 +958,13 @@ bsod_02_text db '*** STOP: 0x00000002 (NMI_HARDWARE_FAILURE)',0
 bsod_03_text db '*** STOP: 0x00000003 (STATUS_BREAKPOINT)',0
 bsod_04_text db '*** STOP: 0x00000004 (KMODE_EXCEPTION_NOT_HANDLED)',0
 bsod_05_text db '*** STOP: 0x00000005 (KMODE_EXCEPTION_NOT_HANDLED)',0
-bsod_06_text db '*** STOP: 0x00000006 (STATUS_ILLEGAL_INSTRUCTION)',0
+bsod_06_text db '*** STOP: 0x00000006 (STATUS_ILLEGAL_INSTRUCTION, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000)',0
 bsod_07_text db '*** STOP: 0x00000007 (KMODE_EXCEPTION_NOT_HANDLED)',0
 bsod_08_text db '*** STOP: 0x00000008 (DOUBLE_FAULT)',0
 bsod_09_text db '*** STOP: 0x00000009 (UNEXPECTED_KERNEL_MODE_TRAP)',0
 bsod_0A_text db '*** STOP: 0x0000000A (IRQL_NOT_LESS_OR_EQUAL)',0
 bsod_0B_text db '*** STOP: 0x0000000B (UNEXPECTED_KERNEL_MODE_TRAP)',0
-bsod_0C_text db '*** STOP: 0x0000000C (UNEXPECTED_KERNEL_MODE_TRAP)',0
+bsod_0C_text db '*** STOP: 0x0000000C (UNEXPECTED_KERNEL_MODE_TRAP, 0x0000000000000000, 0x0000000000000000)',0
 bsod_0D_text db '*** STOP: 0x0000000D (KMODE_EXCEPTION_NOT_HANDLED, 0x0000000000000000, 0x0000000000000000)',0
 bsod_text db '*** STOP: 0x0000000E (PAGE_FAULT_IN_NONPAGED_AREA, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000)',0
 bsod_0F_text db '*** STOP: 0x0000000F (UNEXPECTED_KERNEL_MODE_TRAP)',0
